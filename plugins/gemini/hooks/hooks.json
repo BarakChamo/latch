@@ -27,7 +27,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${extensionPath}/bin/latch\" hook gemini"
+            "command": "\"${extensionPath}/bin/latch\" hook gemini",
+            "timeout": 120000
           }
         ]
       }
@@ -37,7 +38,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"${extensionPath}/bin/latch\" hook gemini"
+            "command": "\"${extensionPath}/bin/latch\" hook gemini",
+            "timeout": 120000
           }
         ]
       }

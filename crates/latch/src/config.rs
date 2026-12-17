@@ -221,6 +221,7 @@ struct EntryConfig {
     failure_output: Option<FailureOutput>,
     tail_lines: Option<TailLines>,
     rtk_filter: Option<RtkFilter>,
+    timeout: Option<Timeout>,
 }
 
 #[derive(Default, Deserialize)]
@@ -232,6 +233,7 @@ struct Settings {
     failure_output: Option<FailureOutput>,
     tail_lines: Option<TailLines>,
     rtk_filter: Option<RtkFilter>,
+    timeout: Option<Timeout>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -329,6 +331,35 @@ impl TailLines {
     }
 }
 
+/// Seconds one command may run. The default stays under the 120-second harness hook timeouts.
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(try_from = "u64")]
+pub(crate) struct Timeout(u64);
+
+impl Default for Timeout {
+    fn default() -> Self {
+        Self(100)
+    }
+}
+
+impl TryFrom<u64> for Timeout {
+    type Error = &'static str;
+
+    fn try_from(value: u64) -> Result<Self, Self::Error> {
+        if (1..=86_400).contains(&value) {
+            Ok(Self(value))
+        } else {
+            Err("timeout must be between 1 and 86400 seconds")
+        }
+    }
+}
+
+impl Timeout {
+    pub(crate) fn seconds(self) -> u64 {
+        self.0
+    }
+}
+
 pub(crate) struct HookEntry {
     pub(crate) when: When,
     pub(crate) on_success: OnSuccess,
@@ -336,6 +367,7 @@ pub(crate) struct HookEntry {
     pub(crate) failure_output: FailureOutput,
     pub(crate) tail_lines: TailLines,
     pub(crate) rtk_filter: RtkFilter,
+    pub(crate) timeout: Timeout,
     pub(crate) filters: PathFilters,
     pub(crate) commands: Vec<Vec<String>>,
 }
@@ -558,6 +590,7 @@ fn resolve(
             .rtk_filter
             .or_else(|| defaults.rtk_filter.clone())
             .unwrap_or_default(),
+        timeout: hook.timeout.or(defaults.timeout).unwrap_or_default(),
         filters,
         commands,
     })

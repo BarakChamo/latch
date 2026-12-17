@@ -19,3 +19,7 @@ rmcp = { version = "3.11", default-features = false, features = ["server", "tran
 tokio = { version = "1", features = ["rt", "time"] }
 globset = "0.4"
 toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["process"] }
+signal-hook = "0.3"

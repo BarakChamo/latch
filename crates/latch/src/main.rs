@@ -284,6 +284,7 @@ fn explain_entry(selected: HookName, entry: HookEntry) -> Map<String, Value> {
         ("failure_output".into(), json!(entry.failure_output)),
         ("tail_lines".into(), json!(entry.tail_lines)),
         ("rtk_filter".into(), json!(entry.rtk_filter)),
+        ("timeout".into(), json!(entry.timeout)),
         ("commands".into(), json!(entry.commands)),
         ("paths".into(), json!(entry.filters.paths)),
         ("extensions".into(), json!(entry.filters.extensions)),

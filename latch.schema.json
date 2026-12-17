@@ -85,6 +85,12 @@
           "type": ["string", "null"],
           "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$",
           "description": "Filter name for a separately installed RTK. The built-in default is log."
+        },
+        "timeout": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "maximum": 86400,
+          "description": "Seconds each command may run before Latch stops it and reports a failure. The built-in default is 100."
         }
       }
     },

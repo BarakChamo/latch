@@ -1,12 +1,21 @@
 //! Runs configured commands sequentially and preserves their individual outcomes.
 
-use crate::config::{FailureOutput, HookEntry, OnFailure, OnSuccess, RtkFilter, TailLines};
+use crate::config::{
+    FailureOutput, HookEntry, OnFailure, OnSuccess, RtkFilter, TailLines, Timeout,
+};
 use crate::output::{self, PREVIEW_BYTES};
 use crate::rtk;
 use std::fmt::Write as _;
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, Write};
 use std::path::Path;
-use std::process::{Command, Output};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::time::{Duration, Instant};
+
+const POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+// The running check's process group, read by the signal thread. Zero means none.
+#[cfg(unix)]
+static ACTIVE_GROUP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
 pub(crate) struct Report {
     failed: bool,
@@ -18,6 +27,8 @@ struct Entry {
     number: usize,
     program: String,
     outcome: Result<Output, io::Error>,
+    // Seconds of the deadline the command exceeded before Latch killed it.
+    timed_out: Option<u64>,
     failure_output: FailureOutput,
     tail_lines: TailLines,
     rtk_filter: RtkFilter,
@@ -134,6 +145,11 @@ impl Entry {
     fn diagnostic(&self) -> Option<String> {
         let number = self.number;
         let program = &self.program;
+        if let Some(seconds) = self.timed_out {
+            return Some(format!(
+                "latch: command {number} ({program:?}) failed: timed out after {seconds} s"
+            ));
+        }
         match &self.outcome {
             Ok(output) if output.status.success() => None,
             Ok(output) => Some(format!(
@@ -278,18 +294,20 @@ fn run_entry(directory: &Path, entry: HookEntry, report: &mut Report, number: &m
         let (program, arguments) = command
             .split_first()
             .expect("validated commands have an executable");
-        let outcome = Command::new(program)
-            .args(arguments)
-            .current_dir(directory)
-            .output();
-        let failed = outcome
-            .as_ref()
-            .map_or(true, |output| !output.status.success());
+        let (outcome, timed_out) = match execute(directory, program, arguments, entry.timeout) {
+            Ok((output, timed_out)) => (Ok(output), timed_out.then_some(entry.timeout.seconds())),
+            Err(error) => (Err(error), None),
+        };
+        let failed = timed_out.is_some()
+            || outcome
+                .as_ref()
+                .map_or(true, |output| !output.status.success());
         if failed || entry.on_success == OnSuccess::Output {
             report.entries.push(Entry {
                 number: *number,
                 program: program.clone(),
                 outcome,
+                timed_out,
                 failure_output: entry.failure_output,
                 tail_lines: entry.tail_lines,
                 rtk_filter: entry.rtk_filter.clone(),
@@ -302,9 +320,185 @@ fn run_entry(directory: &Path, entry: HookEntry, report: &mut Report, number: &m
     }
 }
 
+/// Runs one command in its own process group and kills the group at the deadline.
+/// Returns the captured output and whether the deadline passed.
+fn execute(
+    directory: &Path,
+    program: &str,
+    arguments: &[String],
+    timeout: Timeout,
+) -> io::Result<(Output, bool)> {
+    // File-backed streams let the deadline loop poll without draining pipes.
+    let mut stdout = tempfile::tempfile()?;
+    let mut stderr = tempfile::tempfile()?;
+    let mut command = Command::new(program);
+    command
+        .args(arguments)
+        .current_dir(directory)
+        .stdin(Stdio::null())
+        .stdout(stdout.try_clone()?)
+        .stderr(stderr.try_clone()?);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        command.process_group(0);
+        stop_checks_on_signal();
+    }
+    let mut child = command.spawn()?;
+    #[cfg(unix)]
+    ACTIVE_GROUP.store(
+        rustix::process::Pid::from_child(&child)
+            .as_raw_nonzero()
+            .get(),
+        std::sync::atomic::Ordering::SeqCst,
+    );
+    let waited = wait_until(
+        &mut child,
+        Instant::now() + Duration::from_secs(timeout.seconds()),
+    );
+    #[cfg(unix)]
+    ACTIVE_GROUP.store(0, std::sync::atomic::Ordering::SeqCst);
+    let (status, timed_out) = waited?;
+    let read = |file: &mut std::fs::File| -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        file.rewind()?;
+        file.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    let output = Output {
+        status,
+        stdout: read(&mut stdout)?,
+        stderr: read(&mut stderr)?,
+    };
+    Ok((output, timed_out))
+}
+
+fn wait_until(child: &mut Child, deadline: Instant) -> io::Result<(ExitStatus, bool)> {
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok((status, false)),
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(POLL_INTERVAL),
+            Ok(None) => {
+                kill(child);
+                return Ok((child.wait()?, true));
+            }
+            Err(error) => {
+                kill(child);
+                let _ = child.wait();
+                return Err(error);
+            }
+        }
+    }
+}
+
+fn kill(child: &mut Child) {
+    #[cfg(unix)]
+    kill_group(
+        rustix::process::Pid::from_child(child)
+            .as_raw_nonzero()
+            .get(),
+    );
+    // shortcut: on Windows only the direct child is killed, so grandchildren can outlive the
+    // deadline; upgrade to a Job Object if Windows checks are reported to leak processes.
+    let _ = child.kill();
+}
+
+#[cfg(unix)]
+fn kill_group(group: i32) {
+    if let Some(group) = rustix::process::Pid::from_raw(group) {
+        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+    }
+}
+
+/// When a harness stops Latch, stop the running check's group before Latch exits.
+#[cfg(unix)]
+fn stop_checks_on_signal() {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| {
+        // Without the handler, the per-command deadline still bounds each check.
+        let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGTERM, SIGINT, SIGHUP]) else {
+            return;
+        };
+        std::thread::spawn(move || {
+            for signal in signals.forever() {
+                kill_group(ACTIVE_GROUP.load(std::sync::atomic::Ordering::SeqCst));
+                let _ = signal_hook::low_level::emulate_default_handler(signal);
+            }
+        });
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn deadline_kills_the_command_group_and_reports_the_timeout() {
+        let directory = tempfile::tempdir().unwrap();
+        // The shell is the group leader; the background sleep is a grandchild in its group.
+        let script = "sleep 30 & echo $! > pid; echo started; wait";
+        let started = Instant::now();
+        let (output, timed_out) = execute(
+            directory.path(),
+            "sh",
+            &["-c".into(), script.into()],
+            Timeout::try_from(1).unwrap(),
+        )
+        .unwrap();
+        assert!(timed_out);
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(output.stdout, b"started\n");
+
+        let entry = Entry {
+            number: 1,
+            program: "sh".into(),
+            outcome: Ok(output),
+            timed_out: Some(1),
+            failure_output: FailureOutput::default(),
+            tail_lines: TailLines::default(),
+            rtk_filter: RtkFilter::default(),
+        };
+        let message = entry.diagnostic().unwrap();
+        assert_eq!(
+            message,
+            "latch: command 1 (\"sh\") failed: timed out after 1 s"
+        );
+
+        // An orphaned member is reparented and reaped shortly after the group is killed.
+        let pid = std::fs::read_to_string(directory.path().join("pid")).unwrap();
+        let alive = || {
+            Command::new("kill")
+                .args(["-0", pid.trim()])
+                .stderr(Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while alive() && Instant::now() < deadline {
+            std::thread::sleep(POLL_INTERVAL);
+        }
+        assert!(!alive(), "grandchild {pid} outlived the deadline");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn commands_within_the_deadline_keep_their_status_and_streams() {
+        let directory = tempfile::tempdir().unwrap();
+        let (output, timed_out) = execute(
+            directory.path(),
+            "sh",
+            &["-c".into(), "echo out; echo err >&2; exit 3".into()],
+            Timeout::default(),
+        )
+        .unwrap();
+        assert!(!timed_out);
+        assert_eq!(output.status.code(), Some(3));
+        assert_eq!(output.stdout, b"out\n");
+        assert_eq!(output.stderr, b"err\n");
+    }
 
     #[test]
     fn tail_preserves_blank_lines_and_shortens_long_unicode_lines_from_the_left() {

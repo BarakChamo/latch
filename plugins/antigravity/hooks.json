@@ -8,7 +8,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "^(write_to_file|replace_file_content|multi_replace_file_content|write_file|edit_file|sed_file|apply_patch)$",
+        "matcher": "^(write_to_file|replace_file_content|multi_replace_file_content|write_file|edit_file|sed_file|apply_patch|run_command)$",
         "hooks": [
           {
             "type": "command",
@@ -19,11 +19,12 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "^(write_to_file|replace_file_content|multi_replace_file_content|write_file|edit_file|sed_file|apply_patch)$",
+        "matcher": "^(write_to_file|replace_file_content|multi_replace_file_content|write_file|edit_file|sed_file|apply_patch|run_command)$",
         "hooks": [
           {
             "type": "command",
-            "command": "./bin/latch hook antigravity PostToolUse"
+            "command": "./bin/latch hook antigravity PostToolUse",
+            "timeout": 120
           }
         ]
       }
@@ -31,7 +32,8 @@
     "Stop": [
       {
         "type": "command",
-        "command": "./bin/latch hook antigravity Stop"
+        "command": "./bin/latch hook antigravity Stop",
+        "timeout": 120
       }
     ]
   }

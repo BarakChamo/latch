@@ -181,6 +181,7 @@ config and set `"$schema": "./latch.schema.json"`.
 - `paths` matches Git-worktree-relative globs. `extensions` matches filename suffixes. When both are set, one changed file must satisfy both filters for the object to run.
 - Global `defaults` apply unless an object overrides them. Discovered scripts run after explicit objects, with JavaScript before Python, and inherit the global defaults.
 - By default, `when` is `workspace_changed`, `on_success` is `silent`, and `on_failure` is `collect`. Use `always` to run unfiltered checks without changes, `output` to show passing output, or `stop` to stop the current command list on its first failure.
+- `timeout` limits each command to a number of seconds, 100 by default, which stays under the 120-second harness hook limits. At the deadline Latch stops the command, including processes it started on macOS and Linux, and reports it as failed. Latch also stops the running command when the harness stops Latch.
 - Set an event to `[]` to disable it, including discovery. Set `"hooks": {}` to disable both events.
 
 ### Command syntax
