@@ -236,6 +236,7 @@ Where the plugin exposes Latch tools, ask your agent to call `run_turn_end` to r
 
 - **The agent asks you to sign in.** Use `codex login`, `claude auth login`, or `copilot login` for the corresponding CLI and start a new session.
 - **Nothing ran.** Make sure the plugin is enabled, start a new session in your project, and make a real change with the agent’s file-edit tool. In Codex, review hook trust in `/hooks`. An unchanged edit or read-only turn usually skips validation.
+- **Headless Copilot runs no checks.** `copilot -p` silently skips plugin hooks in an untrusted folder. Trust the folder first, or pass `--trust-folder`.
 - **The check is still quiet.** Passing checks are silent by default. Use `latch explain <event>` with the standalone CLI to confirm the script or command is configured.
 - **The command could not start.** Install the project dependencies and make sure the runner is on the agent’s `PATH`. For Copilot tool discovery, run `copilot mcp list` and look for `latch`.
 - **Running in a hosted session.** Automatic checks depend on the host loading the plugin or command hooks. You can run the CLI directly from the checkout or in CI.

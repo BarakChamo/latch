@@ -62,7 +62,8 @@ try {
     assert(existsSync(log), `${name} did not run Latch`);
     const checkOrder = readFileSync(log, "utf8");
     if (continueOnFailure) {
-      assert.equal(checkOrder, "turn\n", `${name} repeated validation after the failure`);
+      // The continued turn is rechecked once, in report mode.
+      assert.equal(checkOrder, "turn\nturn\n", `${name} did not recheck exactly once after the failure`);
       const messages = name === "codex" ? JSON.parse(events) : events.trim().split("\n").map(JSON.parse);
       if (name === "copilot") {
         const followUp = messages.findIndex((event) =>
@@ -76,7 +77,7 @@ try {
           || event.type === "assistant");
         assert(JSON.stringify(replies).includes(firstFailure), `${name} never quoted the failure in an assistant reply`);
       }
-      console.log(`${name}: model acted on the turn-end failure without another prompt or check`);
+      console.log(`${name}: model acted on the turn-end failure without another prompt, and Latch rechecked once`);
       return;
     }
     assert.equal(checkOrder, "edit-first\nedit-second\ntool\n", `${name} must run each check exactly once, in order. Observed ${JSON.stringify(checkOrder)}`);
@@ -198,7 +199,8 @@ async function runCopilot(fixture) {
   const env = { ...fixture.env, COPILOT_HOME: fixture.profile, COPILOT_CACHE_HOME: join(fixture.profile, "cache") };
   await install(fixture, env);
   const { stdout } = await exec("copilot", [
-    ...(continueOnFailure ? ["--trust-folder", "--sync-session=off"] : ["--no-auto-update"]), "--no-color", "--no-custom-instructions", "--disable-builtin-mcps",
+    // Headless Copilot silently skips plugin hooks in an untrusted folder.
+    "--trust-folder", ...(continueOnFailure ? ["--sync-session=off"] : ["--no-auto-update"]), "--no-color", "--no-custom-instructions", "--disable-builtin-mcps",
     "--output-format", "json", "--allow-tool=write", "--allow-tool=latch(run_turn_end)",
     "-C", fixture.project, "-p", prompt,
   ], { cwd: fixture.project, env, timeout: 90_000, maxBuffer: 8_000_000 });
