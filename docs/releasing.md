@@ -2,8 +2,10 @@
 
 Keep the version in `crates/latch/Cargo.toml`, the root and distribution npm
 manifests, and the harness plugin manifests aligned. Update `Cargo.lock` and
-`package-lock.json` when the version changes. The packager verifies the
-versions before creating artifacts.
+`package-lock.json` when the version changes. Then run
+`npm run package:release -- cloud` to regenerate the docs site's cloud hook
+downloads from the templates in `crates/latch/src/install/cloud/`. The
+packager verifies the versions and those downloads before creating artifacts.
 
 ## Build the artifacts
 

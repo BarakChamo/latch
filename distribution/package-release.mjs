@@ -30,20 +30,37 @@ const pluginManifests = [
   "plugins/gemini/gemini-extension.json",
   "plugins/antigravity/plugin.json",
 ];
+// The docs site serves copies of the hook templates that `latch install cloud` embeds.
+const cloudDownloads = {
+  claude: "claude/settings.json",
+  copilot: "copilot/latch.json",
+  openhands: "openhands/hooks.json",
+};
 const sharedFiles = ["LICENSE", "plugins", ".agents/plugins", ".claude-plugin", ".cursor-plugin", ".github/plugin", "latch.schema.json"];
 const [target, destination = "dist"] = process.argv.slice(2);
 const output = resolve(destination);
 const packageManifest = readJson(join(root, "distribution/npm/package.json"));
 const { name, version, license } = packageManifest;
 
-if (target !== "npm" && !Object.hasOwn(targets, target)) {
-  throw new Error(`Use npm or one of these targets: ${Object.keys(targets).join(", ")}`);
+if (target !== "npm" && target !== "cloud" && !Object.hasOwn(targets, target)) {
+  throw new Error(`Use npm, cloud or one of these targets: ${Object.keys(targets).join(", ")}`);
 }
 const metadata = JSON.parse(execFileSync("cargo", ["metadata", "--locked", "--no-deps", "--format-version", "1"], { cwd: root }));
 const rustPackage = metadata.packages.find((candidate) => candidate.name === "latch");
 if (rustPackage?.version !== version || pluginManifests.some((path) => readJson(join(root, path)).version !== version)) {
   throw new Error("The Cargo, npm and plugin versions must match.");
 }
+for (const [host, download] of Object.entries(cloudDownloads)) {
+  const template = readFileSync(join(root, `crates/latch/src/install/cloud/${host}.json`), "utf8");
+  const rendered = template.replaceAll("@LATCH_VERSION@", version);
+  const path = join(root, "apps/docs/public/downloads", download);
+  if (target === "cloud") {
+    writeFileSync(path, rendered);
+  } else if (readFileSync(path, "utf8") !== rendered) {
+    throw new Error(`apps/docs/public/downloads/${download} is stale. Run npm run package:release -- cloud.`);
+  }
+}
+if (target === "cloud") process.exit(0);
 if (process.env.GITHUB_REF_TYPE === "tag" && process.env.GITHUB_REF_NAME !== `v${version}`) {
   throw new Error(`The release tag must be v${version}.`);
 }

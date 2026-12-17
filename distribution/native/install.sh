@@ -4,6 +4,14 @@
 set -eu
 root=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 
+require() {
+    for cli in "$@"; do
+      command -v "$cli" >/dev/null && return
+    done
+    printf '%s CLI not found; nothing was installed for %s.\n' "$1" "$harness" >&2
+    exit 1
+}
+
 configure_mcp() {
     plugin="$root/plugins/$1"
     binary="$plugin/bin/latch"
@@ -19,9 +27,10 @@ configure_mcp() {
     mv -- "$config" "$plugin/.mcp.json"
 }
 
-case "${1:-}" in
+harness=${1:-}
+case "$harness" in
   codex)
-    command -v codex >/dev/null
+    require codex
     configure_mcp codex '["mcp"]'
     codex plugin marketplace add "$root"
     codex plugin add latch@latch-tools
@@ -31,7 +40,7 @@ case "${1:-}" in
     claude plugin install latch@latch-tools
     ;;
   copilot)
-    command -v copilot >/dev/null
+    require copilot
     configure_mcp copilot '["mcp","--require-project-directory"]'
     copilot plugin marketplace add "$root"
     copilot plugin install latch@latch-tools
@@ -68,14 +77,14 @@ case "${1:-}" in
     ;;
   openhands|cursor|devin|grok|kiro)
     case "$1" in
-      cursor) command -v cursor-agent >/dev/null || command -v agent >/dev/null ;;
-      kiro) command -v kiro-cli >/dev/null ;;
-      *) command -v "$1" >/dev/null ;;
+      cursor) require cursor-agent agent ;;
+      kiro) require kiro-cli ;;
+      *) require "$1" ;;
     esac
     "$root/bin/latch" install "$@"
     ;;
   kimi)
-    command -v kimi >/dev/null
+    require kimi
     printf 'In Kimi Code, run: /plugins install %s\n' "$root/plugins/kimi"
     exit 0
     ;;

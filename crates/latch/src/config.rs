@@ -24,10 +24,30 @@ const STARTER: &str = r#"{
 pub(crate) fn initialize(directory: &Path) -> io::Result<()> {
     let mut starter = tempfile::NamedTempFile::new_in(directory)?;
     starter.write_all(STARTER.as_bytes())?;
+    let path = directory.join(CONFIG_FILENAME);
+    match_target_mode(starter.as_file(), &path)?;
     starter
-        .persist_noclobber(directory.join(CONFIG_FILENAME))
+        .persist_noclobber(path)
         .map_err(|error| error.error)?;
     Ok(())
+}
+
+/// Gives a staged replacement the target's permissions, or 0644 for a new Unix file,
+/// because temporary files start owner-only.
+pub(crate) fn match_target_mode(staged: &fs::File, target: &Path) -> io::Result<()> {
+    match fs::metadata(target) {
+        Ok(metadata) => staged.set_permissions(metadata.permissions()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                staged.set_permissions(fs::Permissions::from_mode(0o644))
+            }
+            #[cfg(not(unix))]
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
 }
 
 #[derive(Default, Deserialize)]

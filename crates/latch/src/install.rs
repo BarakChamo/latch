@@ -102,12 +102,7 @@ pub(crate) fn install(target: Target) -> io::Result<()> {
     let servers = object(&mut mcp, "mcpServers")?;
     let args = json!(["mcp", "--require-project-directory"]);
     if let Some(existing) = servers.get("latch")
-        && (existing["args"] != args
-            || !existing["command"].as_str().is_some_and(|path| {
-                Path::new(path)
-                    .file_name()
-                    .is_some_and(|name| name == "latch")
-            }))
+        && (existing["args"] != args || !existing["command"].as_str().is_some_and(is_latch_binary))
     {
         return Err(io::Error::other(format!(
             "{} already defines a different Latch MCP server",
@@ -125,6 +120,13 @@ pub(crate) fn install(target: Target) -> io::Result<()> {
         hook_path.display()
     );
     Ok(())
+}
+
+fn is_latch_binary(path: &str) -> bool {
+    Path::new(path)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.strip_suffix(env::consts::EXE_SUFFIX).unwrap_or(name) == "latch")
 }
 
 fn configure_hooks(
@@ -269,6 +271,54 @@ fn write_config(path: &Path, config: &Map<String, Value>) -> io::Result<()> {
     fs::create_dir_all(parent)?;
     let temp = tempfile::NamedTempFile::new_in(parent)?;
     serde_json::to_writer_pretty(temp.as_file(), config)?;
+    crate::config::match_target_mode(temp.as_file(), &destination)?;
     temp.persist(destination)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recognizes_the_platform_executable_name() {
+        assert!(is_latch_binary(&format!(
+            "/opt/bin/latch{}",
+            env::consts::EXE_SUFFIX
+        )));
+        assert!(is_latch_binary("/opt/bin/latch"));
+        assert!(!is_latch_binary("/opt/bin/latch.sh"));
+    }
+
+    #[test]
+    fn rewrites_keep_key_order() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("hooks.json");
+        fs::write(&path, r#"{"zeta":1,"alpha":2,"hooks":{"stop":[]}}"#).unwrap();
+
+        let mut config = read_config(&path).unwrap();
+        configure_hooks(Target::Cursor, &mut config, "latch hook cursor").unwrap();
+        write_config(&path, &config).unwrap();
+
+        let keys: Vec<_> = read_config(&path).unwrap().keys().cloned().collect();
+        assert_eq!(keys, ["zeta", "alpha", "hooks", "version"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn rewrites_keep_the_existing_mode_and_create_readable_files() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+
+        let created = directory.path().join("new.json");
+        write_config(&created, &Map::new()).unwrap();
+        assert_eq!(mode(&created), 0o644);
+
+        let existing = directory.path().join("existing.json");
+        fs::write(&existing, "{}").unwrap();
+        fs::set_permissions(&existing, fs::Permissions::from_mode(0o640)).unwrap();
+        write_config(&existing, &Map::new()).unwrap();
+        assert_eq!(mode(&existing), 0o640);
+    }
 }

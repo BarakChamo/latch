@@ -23,17 +23,14 @@ impl Target {
 
     fn config(&self) -> (&'static str, &'static str) {
         match self {
-            Self::Claude => (
-                ".claude/settings.json",
-                include_str!("../../../../apps/docs/public/downloads/claude/settings.json"),
-            ),
+            Self::Claude => (".claude/settings.json", include_str!("cloud/claude.json")),
             Self::Copilot => (
                 ".github/hooks/latch.json",
-                include_str!("../../../../apps/docs/public/downloads/copilot/latch.json"),
+                include_str!("cloud/copilot.json"),
             ),
             Self::OpenHands => (
                 ".openhands/hooks.json",
-                include_str!("../../../../apps/docs/public/downloads/openhands/hooks.json"),
+                include_str!("cloud/openhands.json"),
             ),
         }
     }
@@ -42,9 +39,11 @@ impl Target {
 /// Merges the cloud hooks into one settings file at the Git worktree root.
 pub(crate) fn install(target: Target) -> io::Result<()> {
     let (relative, template) = target.config();
+    // The hooks download this exact release and verify it against the release's checksum asset.
+    let template = template.replace("@LATCH_VERSION@", env!("CARGO_PKG_VERSION"));
     let root = crate::workspace::worktree(&std::env::current_dir()?)?;
     let path = root.join(relative);
-    let result = merge_file(target, &root, &path, template)
+    let result = merge_file(target, &root, &path, &template)
         .map_err(|error| io::Error::new(error.kind(), format!("{relative}: {error}")))?;
     if result {
         println!("Added Latch cloud hooks. Commit {relative} and start a new cloud session.");
@@ -88,10 +87,9 @@ fn merge_file(target: Target, root: &Path, path: &Path, template: &str) -> io::R
     let mut temp = tempfile::NamedTempFile::new_in(parent)?;
     serde_json::to_writer_pretty(temp.as_file_mut(), &config)?;
     temp.write_all(b"\n")?;
+    crate::config::match_target_mode(temp.as_file(), path)?;
     match existing {
         Some(bytes) => {
-            temp.as_file()
-                .set_permissions(fs::metadata(path)?.permissions())?;
             if fs::read(path)? != bytes {
                 return Err(io::Error::other(
                     "settings changed during setup; run the command again",
