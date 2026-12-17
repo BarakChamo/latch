@@ -15,8 +15,8 @@ later in Antigravity IDE. They share the same project configuration, run checks
 on changes, and expose `latch_status`, `run_turn_end`, and `search_output`.
 Both CLIs deliver edit failures in the same turn. Turn-end failures reach
 the agent on your next prompt by default. Set `turn_end_feedback` to
-`"continue_once"` to let the agent respond automatically once, without an
-automatic turn-end recheck.
+`"continue_once"` to let the agent respond automatically once. The next stop
+rechecks the turn and reports the result without continuing again.
 
 See the [Google harness setup guide](https://barakchamo.github.io/latch/docs/plugins/#gemini-cli-and-antigravity).
 Antigravity managed Remote Agents do not load locally installed plugins.
@@ -39,12 +39,13 @@ The plugin translates its agent’s native lifecycle events into Latch events. L
 Top-level `turn_end_feedback` controls what happens when a turn-end check
 fails. The default `"report"` lets the turn end normally. Set
 `"continue_once"` to give a supported agent one automatic response to
-the failure, without a new message from you or an automatic recheck.
+the failure, without a new message from you. The follow-up's stop rechecks
+the turn once and reports the result.
 [Enable automatic continuation](#act-on-a-turn-end-failure)
 
 | Event | Comparison | Use |
 | --- | --- | --- |
-| `after_edit` | Before and after a supported native file edit. | Fast lint, formatting, or type checks. |
+| `after_edit` | Before and after a supported native file edit. In Claude Code, Codex, Copilot, OpenCode, Pi, and Antigravity, also around a shell command, which runs checks only when it changed the workspace. | Fast lint, formatting, or type checks. |
 | `turn_end` | At the start and end of a turn. Includes changes made with shell commands. | Test suites and checks that only need to run once per changed turn. |
 
 Latch compares Git-visible paths and contents. An existing uncommitted change only triggers a check if it changes during that event. Linked Git worktrees have their own baselines. If Latch can’t reliably compare the workspace, it runs configured checks without applying change-based filters.
@@ -88,8 +89,11 @@ add this top-level option to `latch.json`.
 
 Keep your existing check definitions or package scripts. A supported agent
 automatically receives the failure and gets one chance to act on it,
-without another message from you or an automatic recheck. The default
-`report` mode lets the turn finish as usual.
+without another message from you. When the agent stops again, Latch reruns
+the turn-end checks against the start of the turn and reports the result as
+in `report` mode, so a passing repair is silent and a remaining failure
+reaches the next prompt. OpenCode and Pi end the turn after continuing and
+skip this recheck. The default `report` mode lets the turn finish as usual.
 
 | Harness | How the model sees the failure |
 | --- | --- |
@@ -140,7 +144,10 @@ does not validate a remote checkout from your local hooks.
 ## Package script discovery
 
 You can skip `latch.json` when Latch discovers the checks you want under the
-names below. Latch looks in the session or command working directory.
+names below. `latch run` looks in the command working directory. Hooks use the
+nearest directory, up to the Git worktree root, that contains `latch.json`, or
+else `package.json` or `pyproject.toml`, so a session started in a subdirectory
+still checks the project.
 For a command in any language, add it to [`latch.json`](#configuration).
 
 | Event | JavaScript and TypeScript in `package.json` | Python in `pyproject.toml` |
@@ -183,6 +190,8 @@ config and set `"$schema": "./latch.schema.json"`.
 - By default, `when` is `workspace_changed`, `on_success` is `silent`, and `on_failure` is `collect`. Use `always` to run unfiltered checks without changes, `output` to show passing output, or `stop` to stop the current command list on its first failure.
 - `timeout` limits each command to a number of seconds, 100 by default, which stays under the 120-second harness hook limits. At the deadline Latch stops the command, including processes it started on macOS and Linux, and reports it as failed. Latch also stops the running command when the harness stops Latch.
 - Set an event to `[]` to disable it, including discovery. Set `"hooks": {}` to disable both events.
+- Top-level `"agent_hint": true` tells the agent once per session which commands Latch runs and when, that silence means they passed, and whether to leave them to Latch. The hint is built from the resolved config and arrives with the first prompt on harnesses that deliver prompt context, all shipped integrations except Cursor and Grok Build. It is off by default.
+- Hooks apply changes to `latch.json`, `package.json`, or `pyproject.toml` made during a turn from the next prompt. Until then, they run nothing and report that the config changed.
 
 ### Command syntax
 

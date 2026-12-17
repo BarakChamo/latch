@@ -108,8 +108,8 @@ its first failure.
 ## File structure
 
 <TypeTable type={{
-  turn_end_feedback: { type: '"report" | "continue_once"', description: 'Since v0.1.3. Automatically give compatible agents one follow-up on failure, with no new user message or automatic recheck. Defaults to report.' },
-  defaults: { type: 'object', description: 'Default values for when, on_success, on_failure, failure_output, tail_lines, and rtk_filter.' },
+  turn_end_feedback: { type: '"report" | "continue_once"', description: 'Since v0.1.3. Automatically give compatible agents one follow-up on failure, with no new user message. The next stop rechecks once and reports. Defaults to report.' },
+  defaults: { type: 'object', description: 'Default values for when, on_success, on_failure, failure_output, tail_lines, rtk_filter, and timeout.' },
   hooks: { type: 'object', description: 'Accepts after_edit and turn_end. Each event takes a hook object or an array of hook objects.' },
   commands: { type: 'string | string[][]', description: 'Legacy shorthand for turn-end commands. Use it as an alternative to hooks.' },
 }} />

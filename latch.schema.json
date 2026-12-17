@@ -10,6 +10,10 @@
       "enum": ["report", "continue_once"],
       "description": "Allow a supported harness to act on a failed turn-end check in one follow-up. The default is report."
     },
+    "agent_hint": {
+      "type": "boolean",
+      "description": "Tell the agent once per session which checks Latch runs automatically, so it does not rerun them. The default is false."
+    },
     "defaults": {
       "type": "object",
       "$ref": "#/$defs/settings",

@@ -230,6 +230,7 @@ fn explanation(
         config_path,
         turn_end_feedback,
         entries,
+        ..
     } = config::load_with_source(directory, selected)?;
     let mut response = Map::from_iter([
         ("config".into(), json!(config_path)),

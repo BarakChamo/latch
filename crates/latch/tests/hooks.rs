@@ -1301,12 +1301,12 @@ fn cursor_keeps_edit_feedback_in_the_current_turn_and_allows_stop() {
 }
 
 #[test]
-fn cursor_continues_once_after_a_failed_turn_without_a_recheck() {
+fn cursor_continues_once_after_a_failed_turn_and_rechecks_the_follow_up() {
     let project = Project::new();
     project.write(
         "latch.json",
         r#"{"turn_end_feedback":"continue_once","hooks":{"turn_end":{
-            "commands":[["sh","-c","echo check >> ignored; echo cursor-failed; exit 1"]]
+            "commands":[["sh","-c","echo check >> ignored; grep -q fixed tracked || { echo cursor-failed; exit 1; }"]]
         }}}"#,
     );
     project.init();
@@ -1332,15 +1332,16 @@ fn cursor_continues_once_after_a_failed_turn_without_a_recheck() {
     let stop = send("stop", "original", 0, "");
     let followup = stop["followup_message"].as_str().unwrap();
     assert!(followup.contains("cursor-failed"), "{stop}");
-    assert_eq!(send("stop", "original", 0, ""), json!({}));
 
+    // The follow-up generation's Stop rechecks the repair once, against the turn baseline.
     send("beforeSubmitPrompt", "auto", 0, followup);
-    project.write("tracked", "automatic follow-up edit");
+    project.write("tracked", "fixed by the follow-up");
     assert_eq!(send("stop", "auto", 1, ""), json!({}));
     assert_eq!(send("stop", "auto", 0, ""), json!({}));
+    assert_eq!(send("stop", "original", 0, ""), json!({}));
     assert_eq!(
         fs::read_to_string(project.root.path().join("ignored")).unwrap(),
-        "check\n"
+        "check\ncheck\n"
     );
 
     send("beforeSubmitPrompt", "manual", 0, "Try another edit");
@@ -1414,7 +1415,7 @@ fn devin_grok_and_kiro_render_edit_reports_in_their_native_protocols() {
 }
 
 #[test]
-fn opted_in_turn_failure_reaches_the_agent_without_rechecking() {
+fn opted_in_turn_failure_reaches_the_agent_and_rechecks_the_repair_once() {
     for host in [
         "codex",
         "claude-code",
@@ -1429,7 +1430,7 @@ fn opted_in_turn_failure_reaches_the_agent_without_rechecking() {
         project.write(
             "latch.json",
             r#"{"turn_end_feedback":"continue_once","defaults":{"when":"always"},
-                "commands":[["sh","-c","echo ran >> checked; echo important-diagnostic >&2; exit 1"]]}"#,
+                "commands":[["sh","-c","echo ran >> checked; test -f fixed || { echo important-diagnostic >&2; exit 1; }"]]}"#,
         );
         let invoke = |event, active| {
             let mut payload = json!({
@@ -1496,13 +1497,23 @@ fn opted_in_turn_failure_reaches_the_agent_without_rechecking() {
                 }
             }
         }
+        // The follow-up's Stop rechecks the repair. Pi and OpenCode send no second Stop.
+        project.write("fixed", "");
         let active = !matches!(host, "kimi" | "openhands");
-        assert!(invoke("Stop", active).status.success(), "{host}");
+        let recheck = invoke("Stop", active);
+        assert!(recheck.status.success(), "{host}: {recheck:?}");
+        assert!(!String::from_utf8_lossy(&recheck.stdout).contains("decision"));
         let next_prompt = invoke("UserPromptSubmit", false);
         assert!(!String::from_utf8_lossy(&next_prompt.stdout).contains("important-diagnostic"));
+        let runs = if matches!(host, "pi" | "opencode") {
+            "ran\n"
+        } else {
+            "ran\nran\n"
+        };
         assert_eq!(
             fs::read_to_string(project.root.path().join("checked")).unwrap(),
-            "ran\n"
+            runs,
+            "{host}"
         );
     }
 }
@@ -1540,17 +1551,19 @@ fn copilot_ignores_its_own_follow_up_prompt_and_stale_stop_flag() {
             .status
             .success()
     );
-    for payload in [json!({}), json!({ "stop_hook_active": false })] {
-        let repeated = project.copilot("agentStop", payload);
-        assert!(repeated.status.success());
-        assert_eq!(
-            serde_json::from_slice::<Value>(&repeated.stdout).unwrap(),
-            json!({})
-        );
-    }
+    // The first follow-up Stop rechecks once and reports as a nonblocking warning.
+    let recheck = project.copilot("agentStop", json!({}));
+    assert_eq!(recheck.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&recheck.stderr).contains("Latch checks failed."));
+    let repeated = project.copilot("agentStop", json!({ "stop_hook_active": false }));
+    assert!(repeated.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&repeated.stdout).unwrap(),
+        json!({})
+    );
     assert_eq!(
         fs::read_to_string(project.root.path().join("checked")).unwrap(),
-        "ran\n"
+        "ran\nran\n"
     );
     assert!(prompt("Run another task.").status.success());
     let next = project.copilot("agentStop", json!({ "stop_hook_active": false }));
@@ -1561,7 +1574,7 @@ fn copilot_ignores_its_own_follow_up_prompt_and_stale_stop_flag() {
     );
     assert_eq!(
         fs::read_to_string(project.root.path().join("checked")).unwrap(),
-        "ran\nran\n"
+        "ran\nran\nran\n"
     );
 }
 
@@ -1636,9 +1649,13 @@ fn gemini_delivers_edit_failures_and_bounds_turn_end_feedback() {
     assert!(reason.contains("gemini-stop-failure"));
     send("BeforeAgent", json!({"prompt": reason}));
     project.write("tracked", "follow-up edit");
-    assert_eq!(
-        send("AfterAgent", json!({"stop_hook_active":true})),
-        json!({})
+    let recheck = send("AfterAgent", json!({"stop_hook_active":true}));
+    assert!(recheck["decision"].is_null(), "{recheck}");
+    assert!(
+        recheck["systemMessage"]
+            .as_str()
+            .unwrap()
+            .contains("gemini-stop-failure")
     );
     assert_eq!(
         send("AfterAgent", json!({"stop_hook_active":false})),
@@ -1646,7 +1663,7 @@ fn gemini_delivers_edit_failures_and_bounds_turn_end_feedback() {
     );
     assert_eq!(
         fs::read_to_string(project.root.path().join("ignored")).unwrap(),
-        "edit\nstop\nstop\n"
+        "edit\nstop\nstop\nstop\n"
     );
 }
 
@@ -1682,10 +1699,7 @@ fn antigravity_queues_edit_reports_and_preserves_the_turn_baseline() {
     let tool = json!({"toolCall":{"id":"edit-1", "name":"replace_file_content", "args":{"TargetFile":"tracked"}}});
     let idle = json!({"fullyIdle":true, "continuationActive":false});
     send("PreInvocation", json!({"invocationNum":0}));
-    assert_eq!(
-        send("PreToolUse", tool.clone()).0,
-        json!({"decision":"allow"})
-    );
+    assert_eq!(send("PreToolUse", tool.clone()).0, json!({}));
     assert_eq!(send("PostToolUse", tool.clone()).0, json!({}));
     send("Stop", idle.clone());
     assert!(!project.root.path().join("ignored").exists());
@@ -1743,17 +1757,303 @@ fn antigravity_queues_edit_reports_and_preserves_the_turn_baseline() {
     );
     send("PreInvocation", json!({"invocationNum":2}));
     project.write("tracked", "follow-up edit");
-    assert_eq!(
-        send(
-            "Stop",
-            json!({"fullyIdle":true, "continuationActive":false, "executionNum":1})
-        )
-        .0,
-        json!({})
+    // The follow-up's Stop rechecks the turn and reports instead of continuing again.
+    let (recheck, diagnostic) = send(
+        "Stop",
+        json!({"fullyIdle":true, "continuationActive":false, "executionNum":1}),
+    );
+    assert_eq!(recheck, json!({}));
+    assert!(
+        diagnostic.contains("antigravity-stop-failure"),
+        "{diagnostic}"
     );
     assert_eq!(send("Stop", idle).0, json!({}));
     assert_eq!(
         fs::read_to_string(project.root.path().join("ignored")).unwrap(),
-        "edit\nstop\nstop\n"
+        "edit\nstop\nstop\nstop\n"
     );
+}
+
+#[test]
+fn a_subdirectory_cwd_uses_the_project_root_config_and_baseline() {
+    let project = Project::new();
+    project.init();
+    let sub = project.root.path().join("sub");
+    fs::create_dir(&sub).unwrap();
+    let send = |event, cwd: &Path| {
+        project.send_hook(
+            "claude-code",
+            None,
+            json!({"hook_event_name": event, "session_id": "session", "cwd": cwd, "stop_hook_active": false}),
+        )
+    };
+    send("UserPromptSubmit", project.root.path());
+    project.write("tracked", "changed");
+    assert_eq!(send("Stop", &sub), json!({}));
+    assert!(project.checked());
+}
+
+#[test]
+fn config_written_during_a_turn_applies_from_the_next_prompt() {
+    let project = Project::new();
+    project.init();
+    let edit = || {
+        project.send_hook(
+            "claude-code",
+            None,
+            json!({"hook_event_name": "PostToolUse", "session_id": "session", "cwd": project.root.path(), "tool_name": "Edit"}),
+        )
+    };
+    project.claude_code_hook("UserPromptSubmit", false);
+    project.write(
+        "latch.json",
+        r#"{"defaults":{"when":"always"},"hooks":{
+            "after_edit":{"commands":[["sh","-c","touch checked"]]},
+            "turn_end":{"commands":[["sh","-c","touch checked"]]}}}"#,
+    );
+    let changed = "Latch config changed during this turn; it applies from the next prompt.";
+    assert_eq!(
+        edit()["hookSpecificOutput"]["additionalContext"],
+        json!(changed)
+    );
+    assert_eq!(
+        project.claude_code_hook("Stop", false),
+        json!({ "systemMessage": changed })
+    );
+    assert!(!project.checked());
+
+    project.claude_code_hook("UserPromptSubmit", false);
+    assert_eq!(edit(), json!({}));
+    assert!(project.checked());
+}
+
+#[test]
+fn hooks_prune_baselines_and_reports_left_by_interrupted_turns() {
+    let project = Project::new();
+    let state = project.harness_home.path().join("latch");
+    let stale = [
+        state.join("baselines-v1/stale.json"),
+        state.join("pending-v1/stale.reports"),
+    ];
+    let fresh = state.join("baselines-v1/fresh.json");
+    fs::create_dir_all(&stale[1]).unwrap();
+    fs::create_dir_all(state.join("baselines-v1")).unwrap();
+    fs::write(&stale[0], "null").unwrap();
+    fs::write(&fresh, "null").unwrap();
+    // Older than the seven-day retention.
+    let touched = Command::new("touch")
+        .args(["-t", "202001010000"])
+        .args(&stale)
+        .status()
+        .unwrap();
+    assert!(touched.success());
+    project.claude_code_hook("UserPromptSubmit", false);
+    assert!(stale.iter().all(|path| !path.exists()));
+    assert!(fresh.exists());
+}
+
+#[test]
+fn kimi_recovers_an_unfinished_always_check_without_a_baseline() {
+    let project = Project::new();
+    project.write(
+        "latch.json",
+        r#"{"defaults":{"when":"always"},"commands":[["sh","-c","echo always-failure; exit 1"]]}"#,
+    );
+    project.init();
+    let send = || {
+        let payload = json!({
+            "hook_event_name": "UserPromptSubmit",
+            "cwd": project.root.path(),
+            "session_id": "resumed",
+        });
+        let output = project.invoke_hook(&["kimi"], payload);
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    assert!(send().is_empty());
+    assert!(send().contains("always-failure"));
+}
+
+#[test]
+fn a_failed_recheck_after_continuing_is_reported_without_a_second_continuation() {
+    for (adapter, turn) in [("claude-code", None), ("codex", Some("1"))] {
+        let project = Project::new();
+        project.write(
+            "latch.json",
+            r#"{"turn_end_feedback":"continue_once","hooks":{"turn_end":{
+                "commands":[["sh","-c","echo ran >> ignored; echo still-broken; exit 1"]]
+            }}}"#,
+        );
+        project.init();
+        project.hook_request(adapter, "UserPromptSubmit", turn, false);
+        project.write("tracked", "broken edit");
+        let first = project.hook_request(adapter, "Stop", turn, false);
+        assert!(
+            first.to_string().contains("still-broken"),
+            "{adapter}: {first}"
+        );
+
+        project.write("tracked", "attempted repair");
+        let recheck = project.hook_request(adapter, "Stop", turn, true);
+        assert!(recheck["decision"].is_null(), "{adapter}: {recheck}");
+        assert!(
+            recheck["hookSpecificOutput"].is_null(),
+            "{adapter}: {recheck}"
+        );
+        let report = recheck["systemMessage"].as_str().unwrap();
+        assert!(report.starts_with("Latch checks failed.") && report.contains("still-broken"));
+        assert_eq!(project.hook_request(adapter, "Stop", turn, true), json!({}));
+        let next = project.hook_request(adapter, "UserPromptSubmit", turn.map(|_| "2"), false);
+        assert!(
+            next.to_string().contains("still-broken"),
+            "{adapter}: {next}"
+        );
+        assert_eq!(
+            fs::read_to_string(project.root.path().join("ignored")).unwrap(),
+            "ran\nran\n"
+        );
+    }
+}
+
+#[test]
+fn another_hooks_stop_continuation_does_not_trigger_a_recheck() {
+    let project = Project::new();
+    project.write(
+        "latch.json",
+        r#"{"turn_end_feedback":"continue_once","defaults":{"when":"always"},
+            "commands":[["sh","-c","echo ran >> checked"]]}"#,
+    );
+    project.claude_code_hook("UserPromptSubmit", false);
+    assert_eq!(project.claude_code_hook("Stop", false), json!({}));
+    assert_eq!(project.claude_code_hook("Stop", true), json!({}));
+    assert_eq!(
+        fs::read_to_string(project.root.path().join("checked")).unwrap(),
+        "ran\n"
+    );
+}
+
+#[test]
+fn shell_tool_calls_run_after_edit_only_when_they_change_the_workspace() {
+    for (adapter, turn, shell) in [("claude-code", None, "Bash"), ("pi", Some("1"), "bash")] {
+        let project = Project::new();
+        project.write(
+            "latch.json",
+            r#"{"hooks":{"after_edit":{"when":"always","commands":[
+                ["sh","-c","echo ran >> ignored; echo shell-edit-failure; exit 1"]
+            ]}}}"#,
+        );
+        project.init();
+        let call = |event: &str, id: &str| {
+            let mut payload = json!({
+                "hook_event_name": event, "session_id": "session", "cwd": project.root.path(),
+                "tool_name": shell, "tool_use_id": id, "tool_input": {"command": "sed -i ..."},
+                "stop_hook_active": false,
+            });
+            if let Some(turn) = turn {
+                payload["turn_id"] = json!(turn);
+            }
+            let output = project.invoke_hook(&[adapter], payload);
+            assert!(output.status.success(), "{adapter}: {output:?}");
+            String::from_utf8(output.stdout).unwrap()
+        };
+        call("UserPromptSubmit", "");
+        // A read-only command costs a snapshot and prints nothing, even for `always` checks.
+        call("PreToolUse", "read-only");
+        // Pi's extension protocol prints text only, so silence is an empty response.
+        let silent = call("PostToolUse", "read-only");
+        assert!(matches!(silent.trim(), "{}" | ""), "{adapter}: {silent}");
+        assert!(!project.root.path().join("ignored").exists(), "{adapter}");
+
+        call("PreToolUse", "sed");
+        project.write("tracked", "edited with sed");
+        let report = call("PostToolUse", "sed");
+        assert!(report.contains("shell-edit-failure"), "{adapter}: {report}");
+        assert_eq!(
+            fs::read_to_string(project.root.path().join("ignored")).unwrap(),
+            "ran\n",
+            "{adapter}"
+        );
+    }
+}
+
+#[test]
+fn agent_hint_describes_the_resolved_checks_once_per_session() {
+    let project = Project::new();
+    project.init();
+    project.write(
+        "latch.json",
+        r#"{"agent_hint":true,"turn_end_feedback":"continue_once","hooks":{
+            "after_edit":{"commands":[["npm","run","lint"]]},
+            "turn_end":{"commands":"npm test"}
+        }}"#,
+    );
+    let hint = project.claude_code_hook("UserPromptSubmit", false)["hookSpecificOutput"]
+        ["additionalContext"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(hint.starts_with(
+        "Latch runs `npm run lint` automatically after each file edit and `npm test` at the end of the turn."
+    ), "{hint}");
+    assert!(hint.contains("starting \"Latch checks failed.\""), "{hint}");
+    assert!(
+        hint.contains("Do not run these commands yourself."),
+        "{hint}"
+    );
+    assert!(hint.contains("latch output <path> --grep <text>"), "{hint}");
+    assert!(!hint.contains("latch run turn_end"), "{hint}");
+    // Roughly 70 tokens.
+    assert!(hint.split_whitespace().count() < 60, "{hint}");
+    assert_eq!(
+        project.claude_code_hook("UserPromptSubmit", false),
+        json!({})
+    );
+}
+
+#[test]
+fn agent_hint_in_report_mode_points_to_next_prompt_results_and_joins_a_pending_report() {
+    let project = Project::new();
+    project.init();
+    let config = |hint: bool| {
+        project.write(
+            "latch.json",
+            &format!(
+                r#"{{"agent_hint":{hint},"commands":[["sh","-c","echo hinted-failure; exit 1"]]}}"#
+            ),
+        )
+    };
+    config(false);
+    let codex = |event, session: &str, turn: &str| {
+        project.send_hook(
+            "codex",
+            Some(turn),
+            json!({"hook_event_name": event, "session_id": session, "cwd": project.root.path(),
+                "stop_hook_active": false}),
+        )
+    };
+    codex("UserPromptSubmit", "old", "1");
+    project.write("tracked", "edit");
+    assert!(
+        codex("Stop", "old", "1")
+            .to_string()
+            .contains("hinted-failure")
+    );
+    // Enabling the hint mid-session makes it coincide with the pending report.
+    config(true);
+    let context = codex("UserPromptSubmit", "old", "2")["hookSpecificOutput"]["additionalContext"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(context.starts_with("Latch runs `sh -c"), "{context}");
+    assert!(context.contains("at the end of the turn."), "{context}");
+    assert!(!context.contains("Do not run"), "{context}");
+    assert!(
+        context.contains("next prompt; run `latch run turn_end`"),
+        "{context}"
+    );
+    assert!(context.contains("hinted-failure"), "{context}");
+
+    assert_eq!(codex("UserPromptSubmit", "old", "3"), json!({}));
+    config(false);
+    assert_eq!(codex("UserPromptSubmit", "new", "1"), json!({}));
 }

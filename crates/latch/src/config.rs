@@ -60,6 +60,8 @@ struct Config {
     #[serde(default)]
     turn_end_feedback: TurnEndFeedback,
     #[serde(default)]
+    agent_hint: bool,
+    #[serde(default)]
     defaults: Settings,
 }
 
@@ -471,7 +473,42 @@ pub(crate) fn load(
 pub(crate) struct LoadedHook {
     pub(crate) config_path: Option<PathBuf>,
     pub(crate) turn_end_feedback: TurnEndFeedback,
+    pub(crate) agent_hint: bool,
     pub(crate) entries: Option<HookEntries<HookEntry>>,
+}
+
+const MANIFESTS: [&str; 2] = ["package.json", "pyproject.toml"];
+
+/// Finds the nearest ancestor with `latch.json`, else one with a discovered manifest,
+/// within the enclosing Git worktree. Outside Git, the directory itself is the root.
+pub(crate) fn project_root(directory: &Path) -> PathBuf {
+    let (mut config, mut manifest) = (None, None);
+    for ancestor in directory.ancestors() {
+        if config.is_none() && ancestor.join(CONFIG_FILENAME).is_file() {
+            config = Some(ancestor);
+        }
+        if manifest.is_none() && MANIFESTS.iter().any(|file| ancestor.join(file).is_file()) {
+            manifest = Some(ancestor);
+        }
+        if ancestor.join(".git").exists() {
+            return config.or(manifest).unwrap_or(directory).to_path_buf();
+        }
+    }
+    directory.to_path_buf()
+}
+
+/// Hashes the files that define commands so a turn can detect config written during it.
+pub(crate) fn fingerprint(directory: &Path) -> String {
+    use sha2::Digest;
+    let mut hash = sha2::Sha256::new();
+    for file in [CONFIG_FILENAME].iter().chain(&MANIFESTS) {
+        let contents = fs::read(directory.join(file)).ok();
+        hash.update([u8::from(contents.is_some())]);
+        let contents = contents.unwrap_or_default();
+        hash.update((contents.len() as u64).to_le_bytes());
+        hash.update(contents);
+    }
+    format!("{:x}", hash.finalize())
 }
 
 /// Resolves the hook and reports the config file that was successfully read.
@@ -491,6 +528,7 @@ pub(crate) fn load_with_source(
     Ok(LoadedHook {
         config_path,
         turn_end_feedback: config.turn_end_feedback,
+        agent_hint: config.agent_hint,
         entries: resolve_hook(directory, selected, config)?,
     })
 }

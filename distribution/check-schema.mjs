@@ -12,7 +12,7 @@ const validate = new Ajv({ allowUnionTypes: true, strictTuples: false, strictReq
 test("accepts discovery defaults, legacy commands, and ordered filtered hooks", () => {
   for (const config of [
     readJson("../examples/python/latch.json"),
-    { commands: [["check", ""]], turn_end_feedback: "continue_once" },
+    { commands: [["check", ""]], turn_end_feedback: "continue_once", agent_hint: true },
     { commands: "bun run lint" },
     { hooks: { turn_end: { commands: [["make", "lint"]] }, after_edit: { commands: "bun run lint" } } },
     { commands: null, hooks: { after_edit: [] } },
@@ -35,6 +35,7 @@ test("rejects invalid types, hook shapes, filters, commands, and output settings
   for (const config of [
     { $schema: false },
     { turn_end_feedback: "repeat" },
+    { agent_hint: "yes" },
     { commands: [], hooks: {} },
     { commands: "make lint", hooks: {} },
     { commands: " \t\n" },

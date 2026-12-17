@@ -13,7 +13,7 @@ changes and stays quiet when they pass.
 | Value | What happens after a failed check |
 | --- | --- |
 | `"report"` (default) | The turn ends normally. The harness decides where the report appears and when the agent sees it. |
-| `"continue_once"` | A supported harness gives the agent one automatic chance to act on the failure. You don’t send another message, and Latch does not automatically rerun the check. |
+| `"continue_once"` | A supported harness gives the agent one automatic chance to act on the failure. You don’t send another message. When the agent stops again, Latch reruns the check once and reports the result. |
 
 [When checks run](#when-checks-run) · [Default delivery by harness](#where-reports-appear) · [Enable automatic continuation](#act-on-a-turn-end-failure)
 

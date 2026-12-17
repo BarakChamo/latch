@@ -2,7 +2,7 @@
 
 import { latchExecutable, runHook, runStopHook } from "../extension-hook.mjs";
 
-const edits = new Set(["edit", "write", "patch"]);
+const edits = new Set(["edit", "write", "patch", "bash"]);
 
 /** @type {import("@opencode/plugin").Plugin.Plugin["setup"]} */
 export async function setup(ctx) {

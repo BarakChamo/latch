@@ -117,16 +117,52 @@ pub(crate) fn prune_if_due() {
         return;
     };
     let now = SystemTime::now();
-    let recently_swept = root
-        .join(SWEEP_STAMP)
+    if !swept_recently(&root.join(SWEEP_STAMP), now) {
+        let _ = sweep(&root, now);
+    }
+}
+
+fn swept_recently(stamp: &Path, now: SystemTime) -> bool {
+    stamp
         .symlink_metadata()
         .and_then(|metadata| metadata.modified())
         .is_ok_and(|modified| {
             now.duration_since(modified)
                 .is_ok_and(|elapsed| elapsed < SWEEP_INTERVAL)
-        });
-    if !recently_swept {
-        let _ = sweep(&root, now);
+        })
+}
+
+/// Hourly removes expired entries, files or directories, from disposable state
+/// directories under `root`, such as hook baselines left by interrupted turns.
+pub(crate) fn prune_state_if_due(root: &Path, directories: &[&str]) {
+    let now = SystemTime::now();
+    let stamp = root.join(SWEEP_STAMP);
+    if swept_recently(&stamp, now) || !root.is_dir() {
+        return;
+    }
+    let entries = directories
+        .iter()
+        .filter_map(|directory| fs::read_dir(root.join(directory)).ok())
+        .flatten()
+        .flatten();
+    for entry in entries {
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if metadata
+            .modified()
+            .is_ok_and(|modified| expired(modified, now))
+        {
+            // Cleanup is best effort. Another process may already have removed it.
+            let _ = if metadata.is_dir() {
+                fs::remove_dir_all(entry.path())
+            } else {
+                fs::remove_file(entry.path())
+            };
+        }
+    }
+    if let Ok(file) = tempfile::NamedTempFile::new_in(root) {
+        let _ = file.persist(stamp);
     }
 }
 
