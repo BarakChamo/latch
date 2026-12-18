@@ -1760,7 +1760,8 @@ fn antigravity_queues_edit_reports_and_preserves_the_turn_baseline() {
     // The follow-up's Stop rechecks the turn and reports instead of continuing again.
     let (recheck, diagnostic) = send(
         "Stop",
-        json!({"fullyIdle":true, "continuationActive":false, "executionNum":1}),
+        // Antigravity marks the Stop that follows a blocked stop as an active continuation.
+        json!({"fullyIdle":true, "continuationActive":true, "executionNum":1}),
     );
     assert_eq!(recheck, json!({}));
     assert!(

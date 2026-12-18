@@ -81,6 +81,17 @@ npm run test:live -- dist/latch-0.1.11-aarch64-apple-darwin.tar.gz
 npm run test:live -- dist/latch-0.1.11-aarch64-apple-darwin.tar.gz --harness copilot
 ```
 
+Antigravity runs only when named, because its sign-in lives in the system
+keychain and cannot be copied into a temporary profile. Sign in once to a
+dedicated home with file token storage, then point the test at it. Each run
+copies that sign-in into a throwaway home and never installs into yours.
+
+```sh
+mkdir -m 700 -p ~/.latch-smoke/agy
+HOME=~/.latch-smoke/agy AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy login --no-browser
+LATCH_SMOKE_AGY_HOME=~/.latch-smoke/agy npm run test:live -- dist/latch-0.1.11-aarch64-apple-darwin.tar.gz --harness antigravity
+```
+
 The test installs the plugin in temporary directories, sends a
 synthetic Git fixture to the selected harness services, and checks that
 one edit runs both checks once in order and surfaces both failure diagnostics.
