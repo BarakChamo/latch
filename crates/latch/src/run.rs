@@ -374,10 +374,15 @@ fn execute(
 }
 
 fn wait_until(child: &mut Child, deadline: Instant) -> io::Result<(ExitStatus, bool)> {
+    // Short waits first, so a fast command does not pay a whole poll interval.
+    let mut pause = Duration::from_micros(200);
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return Ok((status, false)),
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(POLL_INTERVAL),
+            Ok(None) if Instant::now() < deadline => {
+                std::thread::sleep(pause);
+                pause = (pause * 2).min(POLL_INTERVAL);
+            }
             Ok(None) => {
                 kill(child);
                 return Ok((child.wait()?, true));

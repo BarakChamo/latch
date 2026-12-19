@@ -21,9 +21,19 @@ pub(crate) struct Baseline {
 impl Baseline {
     /// Records the worktree, its reference commit, and the current content fingerprint.
     pub(crate) fn capture(directory: &Path) -> io::Result<Self> {
-        let root = worktree(directory)?;
-        let commit = git(&root, &["rev-parse", "--verify", "HEAD^{commit}"])?;
-        let commit = std::str::from_utf8(without_newline(&commit))
+        // One Git process answers both questions. It fails when there is no commit yet.
+        let output = git(
+            directory,
+            &["rev-parse", "--show-toplevel", "HEAD^{commit}"],
+        )?;
+        let output = without_newline(&output);
+        // The commit is the last line. The root path before it may hold any other bytes.
+        let split = output
+            .iter()
+            .rposition(|&byte| byte == b'\n')
+            .ok_or_else(|| io::Error::other("unexpected Git worktree description"))?;
+        let root = PathBuf::from(path_bytes(&output[..split])?);
+        let commit = std::str::from_utf8(&output[split + 1..])
             .map_err(io::Error::other)?
             .to_owned();
         let files = snapshot(&root, &commit, None)?;
@@ -36,13 +46,21 @@ impl Baseline {
 
     /// Lists paths whose fingerprints differ from the original snapshot. Errors mean unknown.
     pub(crate) fn changed_paths(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
-        let root = worktree(directory)?;
-        if root != self.root {
+        // The worktree check runs beside the snapshot, since each waits on its own Git process.
+        let (root, current) = std::thread::scope(|scope| {
+            let root = scope.spawn(|| worktree(directory));
+            let current = snapshot(&self.root, &self.commit, Some(&self.files));
+            (
+                root.join().expect("worktree lookup does not panic"),
+                current,
+            )
+        });
+        if root? != self.root {
             return Err(io::Error::other(
                 "worktree changed during baseline comparison",
             ));
         }
-        let current = snapshot(&root, &self.commit, Some(&self.files))?;
+        let current = current?;
         let mut changed = Vec::new();
         for entry in &current.0 {
             if self.files.get(&entry.path).map(|old| old.hash) != Some(entry.hash) {
@@ -206,32 +224,39 @@ fn path_bytes(bytes: &[u8]) -> io::Result<OsString> {
 /// when the file's size, modification time, and mode still match its recorded stat.
 fn snapshot(root: &Path, commit: &str, previous: Option<&Snapshot>) -> io::Result<Snapshot> {
     let started = SystemTime::now();
-    let tracked = git(
-        root,
-        &[
-            "diff",
-            "--name-only",
-            "-z",
-            "--no-relative",
-            "--no-renames",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--ignore-submodules=none",
-            commit,
-            "--",
-        ],
-    )?;
-    let listing = git(
-        root,
-        &[
-            "ls-files",
-            "-v",
-            "--cached",
-            "--others",
-            "--exclude-standard",
-            "-z",
-        ],
-    )?;
+    // The two listings are independent, so their Git processes run at the same time.
+    let (tracked, listing) = std::thread::scope(|scope| {
+        let tracked = scope.spawn(|| {
+            git(
+                root,
+                &[
+                    "diff",
+                    "--name-only",
+                    "-z",
+                    "--no-relative",
+                    "--no-renames",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--ignore-submodules=none",
+                    commit,
+                    "--",
+                ],
+            )
+        });
+        let listing = git(
+            root,
+            &[
+                "ls-files",
+                "-v",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+                "-z",
+            ],
+        );
+        (tracked.join().expect("Git diff does not panic"), listing)
+    });
+    let (tracked, listing) = (tracked?, listing?);
     let mut untracked = Vec::new();
     for entry in listing
         .split(|&byte| byte == 0)
