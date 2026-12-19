@@ -2,7 +2,7 @@
 
 This example shows how packages keep their own checks. It uses Git for the
 checks, so there are no project dependencies to install. It needs Latch
-v0.1.12 or later. Open `examples/monorepo` in a Git checkout of this
+v0.2.0 or later. Open `examples/monorepo` in a Git checkout of this
 repository.
 
 ## Try it in your agent

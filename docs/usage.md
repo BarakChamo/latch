@@ -214,6 +214,8 @@ root file must allow the directory first:
 - Nested checks need a known list of changed files. When Latch cannot compare the workspace, only the root checks run. `latch run` and the MCP `run_turn_end` tool use the config of the directory they run in, so run them inside a package for its checks.
 - Failure reports name the directory, such as `command 2 ("npm") in packages/api failed`.
 
+[Runnable monorepo example](../examples/monorepo/)
+
 ### Command syntax
 
 | Use | Example value for `commands` |

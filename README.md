@@ -258,7 +258,7 @@ for the default excerpt.
 
 ### Monorepos
 
-With Latch v0.1.12 or later, a package can keep its checks in its own
+With Latch v0.2.0 or later, a package can keep its checks in its own
 `latch.json`. The root file lists the folders that may do so.
 
 ```json
@@ -279,7 +279,7 @@ nothing. A `latch.json` outside the list never runs.
 With Latch v0.1.3 or later, set `"turn_end_feedback": "continue_once"` at the
 top level of `latch.json`. On supported agents, this delivers the failed
 turn-end report automatically and gives the agent one chance to respond
-without another message from you. From v0.1.12, when the agent stops again
+without another message from you. From v0.2.0, when the agent stops again
 Latch rechecks once and reports the result. Grok Build requires Latch v0.1.4
 or later for this option.
 
@@ -299,7 +299,7 @@ Extract it and move the executable from `bin` into a folder on your `PATH`.
 **Cargo**
 
 ```sh
-cargo install --locked --git https://github.com/BarakChamo/latch --tag v0.1.11 latch
+cargo install --locked --git https://github.com/BarakChamo/latch --tag v0.2.0 latch
 ```
 
 Run `latch --version` to confirm the install.

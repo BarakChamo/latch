@@ -110,8 +110,8 @@ its first failure.
 
 <TypeTable type={{
   turn_end_feedback: { type: '"report" | "continue_once"', description: 'Since v0.1.3. Automatically give compatible agents one follow-up on failure, with no new user message. The next stop rechecks once and reports. Defaults to report.' },
-  agent_hint: { type: 'boolean', default: 'false', description: 'Since v0.1.12. Tell the agent once per session which checks Latch runs and when, so it does not run them itself. Sent with the first prompt on harnesses that deliver prompt context.' },
-  nested: { type: 'string[]', description: 'Since v0.1.12. Project-relative folder globs, such as packages/*, whose own latch.json adds checks when a file inside changes. Read from the root file only.' },
+  agent_hint: { type: 'boolean', default: 'false', description: 'Since v0.2.0. Tell the agent once per session which checks Latch runs and when, so it does not run them itself. Sent with the first prompt on harnesses that deliver prompt context.' },
+  nested: { type: 'string[]', description: 'Since v0.2.0. Project-relative folder globs, such as packages/*, whose own latch.json adds checks when a file inside changes. Read from the root file only.' },
   defaults: { type: 'object', description: 'Default values for when, on_success, on_failure, failure_output, tail_lines, rtk_filter, and timeout.' },
   hooks: { type: 'object', description: 'Accepts after_edit and turn_end. Each event takes a hook object or an array of hook objects.' },
   commands: { type: 'string | string[][]', description: 'Legacy shorthand for turn-end commands. Use it as an alternative to hooks.' },
@@ -166,7 +166,7 @@ commands and settings Latch resolved.
 
 ## Nested configs
 
-With Latch v0.1.12 or later, a monorepo package can keep its checks in its
+With Latch v0.2.0 or later, a monorepo package can keep its checks in its
 own `latch.json`. The root file must allow the folder first.
 
 ```json

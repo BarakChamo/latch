@@ -179,7 +179,7 @@ Saved log: …/r-kgMl3D6EnjseUc7Nal1Wgf8Z.log
 
 ### 에이전트가 실패에 대응할 기회 주기
 
-Latch v0.1.3 이상에서는 `latch.json` 최상위에 `"turn_end_feedback": "continue_once"`를 설정할 수 있습니다. 지원되는 에이전트에 턴 종료 시의 실패 보고서를 자동으로 전달해 한 번 대응할 기회를 줍니다. 사용자가 메시지를 다시 보낼 필요가 없습니다. v0.1.12부터는 에이전트가 다시 멈출 때 Latch가 검사를 한 번 다시 실행하고 결과를 보고합니다. Grok Build에서 이 옵션을 사용하려면 Latch v0.1.4 이상이 필요합니다.
+Latch v0.1.3 이상에서는 `latch.json` 최상위에 `"turn_end_feedback": "continue_once"`를 설정할 수 있습니다. 지원되는 에이전트에 턴 종료 시의 실패 보고서를 자동으로 전달해 한 번 대응할 기회를 줍니다. 사용자가 메시지를 다시 보낼 필요가 없습니다. v0.2.0부터는 에이전트가 다시 멈출 때 Latch가 검사를 한 번 다시 실행하고 결과를 보고합니다. Grok Build에서 이 옵션을 사용하려면 Latch v0.1.4 이상이 필요합니다.
 
 [지원되는 에이전트와 실패 보고서 전달 방식](docs/usage.md#act-on-a-turn-end-failure)
 
