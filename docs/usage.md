@@ -191,7 +191,28 @@ config and set `"$schema": "./latch.schema.json"`.
 - `timeout` limits each command to a number of seconds, 100 by default, which stays under the 120-second harness hook limits. At the deadline Latch stops the command, including processes it started on macOS and Linux, and reports it as failed. Latch also stops the running command when the harness stops Latch.
 - Set an event to `[]` to disable it, including discovery. Set `"hooks": {}` to disable both events.
 - Top-level `"agent_hint": true` tells the agent once per session which commands Latch runs and when, that silence means they passed, and whether to leave them to Latch. The hint is built from the resolved config and arrives with the first prompt on harnesses that deliver prompt context, all shipped integrations except Cursor and Grok Build. It is off by default.
+- Top-level `"nested": ["packages/*"]` lets directories that match those project-relative globs add checks from their own `latch.json`. See [Nested configs](#nested-configs). It is off by default.
 - Hooks apply changes to `latch.json`, `package.json`, or `pyproject.toml` made during a turn from the next prompt. Until then, they run nothing and report that the config changed.
+
+### Nested configs
+
+In a monorepo, a package can keep its checks in its own `latch.json`. The
+root file must allow the directory first:
+
+```json
+{
+  "nested": ["packages/*", "apps/*"],
+  "hooks": { "turn_end": { "commands": "npm run lint" } }
+}
+```
+
+- When a changed file is inside an allowed directory that has a `latch.json`, hooks also run that file's checks, after the root's. A file belongs to its nearest such directory only.
+- Nested commands run in their directory, and nested `paths` globs are relative to it. Each directory runs once per event, in path order, however many of its files changed.
+- A `latch.json` outside the `nested` list never runs. Latch does not search the repository: it looks upward from each changed file, so ignored folders and submodules are never read.
+- The root file owns `turn_end_feedback`, `agent_hint`, and `nested`. A nested file's values for them are ignored.
+- A nested `latch.json`, `package.json`, or `pyproject.toml` changed during a turn is held back until the next prompt, like the root file.
+- Nested checks need a known list of changed files. When Latch cannot compare the workspace, only the root checks run. `latch run` and the MCP `run_turn_end` tool use the config of the directory they run in, so run them inside a package for its checks.
+- Failure reports name the directory, such as `command 2 ("npm") in packages/api failed`.
 
 ### Command syntax
 

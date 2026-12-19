@@ -1828,6 +1828,140 @@ fn config_written_during_a_turn_applies_from_the_next_prompt() {
     assert!(project.checked());
 }
 
+/// A monorepo whose root allows nested configs under `packages/`, with one outside the list.
+fn monorepo() -> Project {
+    let project = Project::new();
+    for directory in ["packages/api/src", "packages/web", "vendor/lib"] {
+        fs::create_dir_all(project.root.path().join(directory)).unwrap();
+    }
+    project.write(
+        "latch.json",
+        r#"{"nested":["packages/*"],"hooks":{"turn_end":{"commands":[["sh","-c","echo root >> ignored"]]}}}"#,
+    );
+    // The relative log path only resolves when the command runs inside its package.
+    project.write(
+        "packages/api/latch.json",
+        r#"{"turn_end_feedback":"continue_once","hooks":{
+            "after_edit":{"commands":[["sh","-c","echo api-edit >> ../../ignored"]]},
+            "turn_end":{"paths":["src/**"],"commands":[["sh","-c","echo api >> ../../ignored; exit 1"]]}}}"#,
+    );
+    project.write(
+        "packages/web/latch.json",
+        r#"{"commands":[["sh","-c","echo web >> ../../ignored"]]}"#,
+    );
+    project.write(
+        "vendor/lib/latch.json",
+        r#"{"commands":[["sh","-c","echo vendor >> ../../ignored"]]}"#,
+    );
+    project.init();
+    project
+}
+
+#[test]
+fn nested_configs_run_in_their_package_when_a_file_inside_changes() {
+    let project = monorepo();
+    let log = project.root.path().join("ignored");
+    let turns = std::cell::Cell::new(0);
+    let turn = |paths: &[&str]| {
+        let _ = fs::remove_file(&log);
+        turns.set(turns.get() + 1);
+        project.claude_code_hook("UserPromptSubmit", false);
+        for path in paths {
+            project.write(path, &format!("turn {}", turns.get()));
+        }
+        let reply = project.claude_code_hook("Stop", false);
+        (reply, fs::read_to_string(&log).unwrap_or_default())
+    };
+
+    // Given two changed files in one package, its checks run once, after the root's.
+    let (reply, ran) = turn(&["packages/api/src/a.rs", "packages/api/src/b.rs"]);
+    assert_eq!(ran, "root\napi\n");
+    // The report names the package, and only the root file may continue the turn.
+    let message = reply["systemMessage"].as_str().unwrap();
+    assert!(message.contains("in packages/api failed"), "{message}");
+    assert!(reply.get("decision").is_none(), "{reply}");
+
+    // A nested `paths` filter is relative to its package.
+    assert_eq!(turn(&["packages/api/notes"]).1, "root\n");
+    // Each touched package runs, in path order.
+    assert_eq!(
+        turn(&["packages/web/page", "packages/api/src/a.rs"]).1,
+        "root\napi\nweb\n"
+    );
+    // A change to a gitignored file inside a package is not a change.
+    assert_eq!(turn(&["packages/api/ignored"]).1, "");
+    // A config outside the root's `nested` list never runs.
+    assert_eq!(turn(&["vendor/lib/code", "tracked"]).1, "root\n");
+}
+
+#[test]
+fn nested_after_edit_checks_run_for_the_edited_package_only() {
+    let project = monorepo();
+    let edit = |id: &str, path: &str| {
+        let tool = json!({"session_id": "session", "cwd": project.root.path(), "tool_name": "Edit", "tool_use_id": id});
+        let mut before = tool.clone();
+        before["hook_event_name"] = json!("PreToolUse");
+        project.send_hook("claude-code", None, before);
+        project.write(path, id);
+        let mut after = tool;
+        after["hook_event_name"] = json!("PostToolUse");
+        project.send_hook("claude-code", None, after)
+    };
+    project.claude_code_hook("UserPromptSubmit", false);
+    assert_eq!(edit("one", "tracked"), json!({}));
+    assert!(!project.root.path().join("ignored").exists());
+    assert_eq!(edit("two", "packages/api/notes"), json!({}));
+    assert_eq!(
+        fs::read_to_string(project.root.path().join("ignored")).unwrap(),
+        "api-edit\n"
+    );
+}
+
+#[test]
+fn a_nested_config_written_during_a_turn_applies_from_the_next_prompt() {
+    let project = monorepo();
+    let log = project.root.path().join("ignored");
+    let edit = |id: &str, path: &str, contents: &str| {
+        let tool = json!({"session_id": "session", "cwd": project.root.path(), "tool_name": "Edit", "tool_use_id": id});
+        let mut before = tool.clone();
+        before["hook_event_name"] = json!("PreToolUse");
+        project.send_hook("claude-code", None, before);
+        project.write(path, contents);
+        let mut after = tool;
+        after["hook_event_name"] = json!("PostToolUse");
+        project.send_hook("claude-code", None, after)
+    };
+    let held =
+        "Latch config in packages/web changed during this turn; it applies from the next prompt.";
+    project.claude_code_hook("UserPromptSubmit", false);
+    // Given the agent rewrites a nested config, then edits beside it in a later call.
+    let rewritten = r#"{"defaults":{"when":"always"},"hooks":{
+        "after_edit":{"commands":[["sh","-c","touch ../../checked"]]},
+        "turn_end":{"commands":[["sh","-c","touch ../../checked"]]}}}"#;
+    assert_eq!(
+        edit("one", "packages/web/latch.json", rewritten)["hookSpecificOutput"]["additionalContext"],
+        json!(held)
+    );
+    assert_eq!(
+        edit("two", "packages/web/page", "x")["hookSpecificOutput"]["additionalContext"],
+        json!(held)
+    );
+    // An edit in another package runs its own checks and does not repeat the notice.
+    assert_eq!(edit("other", "packages/api/notes", "x"), json!({}));
+    let stop = project.claude_code_hook("Stop", false);
+    assert!(
+        stop["systemMessage"].as_str().unwrap().contains(held),
+        "{stop}"
+    );
+    // Then nothing from it ran, while the other package's and the root's checks still did.
+    assert!(!project.checked());
+    assert_eq!(fs::read_to_string(&log).unwrap(), "api-edit\nroot\n");
+
+    project.claude_code_hook("UserPromptSubmit", false);
+    assert_eq!(edit("three", "packages/web/page", "y"), json!({}));
+    assert!(project.checked());
+}
+
 #[test]
 fn hooks_prune_baselines_and_reports_left_by_interrupted_turns() {
     let project = Project::new();

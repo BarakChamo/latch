@@ -14,6 +14,12 @@
       "type": "boolean",
       "description": "Tell the agent once per session which checks Latch runs automatically, so it does not rerun them. The default is false."
     },
+    "nested": {
+      "type": ["array", "null"],
+      "minItems": 1,
+      "description": "Project-relative directory globs, such as packages/*, whose own latch.json adds checks when a file inside changes. Those checks run in that directory. Read from the root file only.",
+      "items": { "type": "string", "minLength": 1, "pattern": "^(?!/)(?!(?:.*/)?\\.\\.(?:/|$))" }
+    },
     "defaults": {
       "type": "object",
       "$ref": "#/$defs/settings",

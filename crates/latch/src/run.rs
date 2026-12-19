@@ -7,7 +7,7 @@ use crate::output::{self, PREVIEW_BYTES};
 use crate::rtk;
 use std::fmt::Write as _;
 use std::io::{self, Read, Seek, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::time::{Duration, Instant};
 
@@ -26,6 +26,8 @@ pub(crate) struct Report {
 struct Entry {
     number: usize,
     program: String,
+    // The nested config directory the command ran in, shown in its report line.
+    directory: Option<PathBuf>,
     outcome: Result<Output, io::Error>,
     // Seconds of the deadline the command exceeded before Latch killed it.
     timed_out: Option<u64>,
@@ -74,8 +76,10 @@ impl Report {
                 Some(diagnostic) => writeln!(message, "{diagnostic}"),
                 None => writeln!(
                     message,
-                    "latch: command {} ({:?}) succeeded",
-                    entry.number, entry.program
+                    "latch: command {} ({:?}){} succeeded",
+                    entry.number,
+                    entry.program,
+                    entry.place()
                 ),
             }
             .expect("writing to a String cannot fail");
@@ -142,22 +146,30 @@ impl Entry {
         !output.status.success() && (stdout_omitted || stderr_omitted)
     }
 
+    fn place(&self) -> String {
+        self.directory
+            .as_ref()
+            .map(|directory| format!(" in {}", directory.display()))
+            .unwrap_or_default()
+    }
+
     fn diagnostic(&self) -> Option<String> {
         let number = self.number;
         let program = &self.program;
+        let place = self.place();
         if let Some(seconds) = self.timed_out {
             return Some(format!(
-                "latch: command {number} ({program:?}) failed: timed out after {seconds} s"
+                "latch: command {number} ({program:?}){place} failed: timed out after {seconds} s"
             ));
         }
         match &self.outcome {
             Ok(output) if output.status.success() => None,
             Ok(output) => Some(format!(
-                "latch: command {number} ({program:?}) failed: {}",
+                "latch: command {number} ({program:?}){place} failed: {}",
                 output.status
             )),
             Err(error) => Some(format!(
-                "latch: could not run command {number} ({program:?}): {error}"
+                "latch: could not run command {number} ({program:?}){place}: {error}"
             )),
         }
     }
@@ -294,6 +306,11 @@ fn run_entry(directory: &Path, entry: HookEntry, report: &mut Report, number: &m
         let (program, arguments) = command
             .split_first()
             .expect("validated commands have an executable");
+        let nested = entry
+            .directory
+            .as_ref()
+            .map(|nested| directory.join(nested));
+        let directory = nested.as_deref().unwrap_or(directory);
         let (outcome, timed_out) = match execute(directory, program, arguments, entry.timeout) {
             Ok((output, timed_out)) => (Ok(output), timed_out.then_some(entry.timeout.seconds())),
             Err(error) => (Err(error), None),
@@ -306,6 +323,7 @@ fn run_entry(directory: &Path, entry: HookEntry, report: &mut Report, number: &m
             report.entries.push(Entry {
                 number: *number,
                 program: program.clone(),
+                directory: entry.directory.clone(),
                 outcome,
                 timed_out,
                 failure_output: entry.failure_output,
@@ -459,6 +477,7 @@ mod tests {
         let entry = Entry {
             number: 1,
             program: "sh".into(),
+            directory: None,
             outcome: Ok(output),
             timed_out: Some(1),
             failure_output: FailureOutput::default(),

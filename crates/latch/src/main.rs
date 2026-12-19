@@ -229,6 +229,7 @@ fn explanation(
     let config::LoadedHook {
         config_path,
         turn_end_feedback,
+        nested,
         entries,
         ..
     } = config::load_with_source(directory, selected)?;
@@ -239,6 +240,9 @@ fn explanation(
     ]);
     if selected == HookName::TurnEnd {
         response.insert("turn_end_feedback".into(), json!(turn_end_feedback));
+    }
+    if let Some(nested) = nested {
+        response.insert("nested".into(), json!(nested.patterns));
     }
     match entries {
         None => {}

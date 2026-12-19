@@ -10,6 +10,7 @@ use crate::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
 use std::env;
 use std::fs;
 use std::io::{self, Write};
@@ -799,7 +800,7 @@ fn clear_edit_baselines(directory: Option<&Path>) {
 
 fn capture_edit(directory: &Path, path: &Path, shell: bool) -> io::Result<()> {
     // A shell call needs a snapshot even for `always` checks, because only a change runs them.
-    if !matches!(config::load(directory, HookName::AfterEdit), Ok(Some(entries)) if shell || entries.needs_comparison())
+    if !matches!(config::load_with_source(directory, HookName::AfterEdit), Ok(loaded) if loaded.needs_comparison() || (shell && loaded.entries.is_some()))
     {
         return Ok(());
     }
@@ -969,7 +970,7 @@ fn capture(directory: &Path, path: &Path) -> io::Result<()> {
 }
 
 fn turn_baseline(directory: &Path) -> Option<Baseline> {
-    if !matches!(config::load(directory, HookName::TurnEnd), Ok(Some(entries)) if entries.needs_comparison())
+    if !matches!(config::load_with_source(directory, HookName::TurnEnd), Ok(loaded) if loaded.needs_comparison())
     {
         return None;
     }
@@ -978,11 +979,78 @@ fn turn_baseline(directory: &Path) -> Option<Baseline> {
 }
 
 fn record_config(record: Option<&Path>, directory: &Path) {
-    if let Some(path) = record
-        && let Err(error) = store(path, &config::fingerprint(directory))
-    {
+    let Some(path) = record else { return };
+    // A new prompt releases the nested configs held back during the last turn.
+    let _ = fs::remove_file(path.with_extension("nested"));
+    if let Err(error) = store(path, &config::fingerprint(directory)) {
         eprintln!("latch: could not save the config fingerprint: {error}");
     }
+}
+
+/// The checks one event runs, and the notice for nested configs held back this turn.
+struct Plan {
+    entries: Vec<config::HookEntry>,
+    held: String,
+    turn_end_feedback: config::TurnEndFeedback,
+}
+
+/// Selects the root entries that match the changed paths, then the checks of every nested
+/// config directory that contains one. `None` means neither is configured.
+///
+/// Nested checks need known changed paths, so an unknown comparison runs the root's only.
+/// A nested directory whose config changed this turn is held back until the next prompt,
+/// and remembered beside `record` so later edits in the turn cannot run it either.
+fn plan(
+    directory: &Path,
+    name: HookName,
+    loaded: config::LoadedHook,
+    changed: Option<(&Path, &[PathBuf])>,
+    record: Option<&Path>,
+) -> Result<Option<Plan>, config::ConfigError> {
+    if loaded.entries.is_none() && loaded.nested.is_none() {
+        return Ok(None);
+    }
+    let mut entries: Vec<_> = loaded
+        .entries
+        .map(config::HookEntries::into_vec)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|entry| {
+            !entry.needs_comparison()
+                || changed
+                    .is_none_or(|(_, paths)| paths.iter().any(|path| entry.filters.matches(path)))
+        })
+        .collect();
+    let mut held = String::new();
+    if let (Some(allowed), Some((worktree, paths))) = (&loaded.nested, changed) {
+        let marker = record.map(|path| path.with_extension("nested"));
+        let known: BTreeSet<PathBuf> = marker.as_deref().and_then(read).unwrap_or_default();
+        let mut withheld = known.clone();
+        for (package, paths) in allowed.group(directory, worktree, paths) {
+            if paths.iter().any(|path| config::defines_commands(path)) {
+                withheld.insert(package.clone());
+            }
+            if withheld.contains(&package) {
+                held.push_str(&format!(
+                    "Latch config in {} changed during this turn; it applies from the next prompt.\n",
+                    package.display()
+                ));
+            } else {
+                entries.extend(config::load_nested(directory, &package, name, &paths)?);
+            }
+        }
+        if withheld != known
+            && let Some(path) = &marker
+            && let Err(error) = store(path, &withheld)
+        {
+            eprintln!("latch: could not save the held nested configs: {error}");
+        }
+    }
+    Ok(Some(Plan {
+        entries,
+        held,
+        turn_end_feedback: loaded.turn_end_feedback,
+    }))
 }
 
 fn store(path: &Path, value: &impl Serialize) -> io::Result<()> {
@@ -1023,9 +1091,10 @@ fn check_workspace(
     require_change: bool,
 ) -> Option<Feedback> {
     let config = config::load_with_source(directory, name);
-    let changed = if require_change
-        || matches!(&config, Ok(loaded) if loaded.entries.as_ref().is_some_and(|entries| entries.needs_comparison()))
-    {
+    let worktree = baseline
+        .as_ref()
+        .map(|baseline| baseline.root().to_path_buf());
+    let changed = if require_change || matches!(&config, Ok(loaded) if loaded.needs_comparison()) {
         baseline.and_then(|baseline| baseline.changed_paths(directory).ok())
     } else {
         None
@@ -1052,13 +1121,17 @@ fn check_workspace(
             continue_once: false,
         });
     }
-    let (entries, turn_end_feedback) = match config {
-        Ok(loaded) => {
-            let Some(entries) = loaded.entries else {
-                status::record(directory, name, status::Outcome::NotConfigured);
-                return None;
-            };
-            (entries, loaded.turn_end_feedback)
+    let comparison = worktree.as_deref().zip(changed.as_deref());
+    let planned = config.and_then(|loaded| plan(directory, name, loaded, comparison, record));
+    let Plan {
+        entries,
+        held,
+        turn_end_feedback,
+    } = match planned {
+        Ok(Some(plan)) => plan,
+        Ok(None) => {
+            status::record(directory, name, status::Outcome::NotConfigured);
+            return None;
         }
         Err(error) => {
             status::record(directory, name, status::Outcome::ConfigurationError);
@@ -1069,26 +1142,20 @@ fn check_workspace(
             });
         }
     };
-    let mut matching = entries
-        .into_vec()
-        .into_iter()
-        .filter(|entry| {
-            !entry.needs_comparison()
-                || changed
-                    .as_ref()
-                    .is_none_or(|paths| paths.iter().any(|path| entry.filters.matches(path)))
-        })
-        .peekable();
-    if matching.peek().is_none() {
+    if entries.is_empty() {
         let outcome = match changed.as_deref() {
             Some([]) => status::Outcome::Unchanged,
             Some(_) => status::Outcome::Filtered,
             None => status::Outcome::NoCommands,
         };
         status::record(directory, name, outcome);
-        return None;
+        return (!held.is_empty()).then(|| Feedback {
+            message: held.trim_end().into(),
+            failed: false,
+            continue_once: false,
+        });
     }
-    let report = run::run(directory, matching);
+    let report = run::run(directory, entries);
     let outcome = if report.failed() {
         status::Outcome::Failed
     } else if report.command_count() == 0 {
@@ -1097,7 +1164,7 @@ fn check_workspace(
         status::Outcome::Passed
     };
     status::record(directory, name, outcome);
-    let message = report.message(directory);
+    let message = format!("{}{held}", report.message(directory));
     if report.failed() {
         Some(Feedback {
             message: format!("{FAILED}\n{message}"),

@@ -146,6 +146,28 @@ fn config_init_preserves_script_discovery_and_refuses_to_overwrite() {
 }
 
 #[test]
+fn explain_lists_allowed_nested_directories_and_rejects_escaping_patterns() {
+    let output = run_with_args(
+        Some(r#"{"nested":["packages/*"],"commands":[["check"]]}"#),
+        &["explain"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let plan: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(plan["nested"], serde_json::json!(["packages/*"]));
+
+    for (nested, diagnostic) in [
+        (r#"["../other"]"#, "invalid project-relative pattern"),
+        ("[]", "nested must contain at least one value"),
+    ] {
+        let config = format!(r#"{{"nested":{nested},"commands":[["check"]]}}"#);
+        let output = run_with_args(Some(&config), &["explain"]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(stderr.contains(diagnostic), "{stderr}");
+    }
+}
+
+#[test]
 fn schema_reference_is_editor_metadata() {
     let config = r#"{"$schema":"./missing.schema.json","commands":[["check"]]}"#;
     let output = run_with_args(Some(config), &["explain"]);

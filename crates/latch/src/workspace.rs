@@ -44,6 +44,11 @@ impl Baseline {
         })
     }
 
+    /// The Git worktree root that changed paths are relative to.
+    pub(crate) fn root(&self) -> &Path {
+        &self.root
+    }
+
     /// Lists paths whose fingerprints differ from the original snapshot. Errors mean unknown.
     pub(crate) fn changed_paths(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
         // The worktree check runs beside the snapshot, since each waits on its own Git process.
