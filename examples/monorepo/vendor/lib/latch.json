@@ -1,0 +1,8 @@
+{
+  "commands": [
+    [
+      "echo",
+      "this never runs: vendor/lib is not in the root nested list"
+    ]
+  ]
+}

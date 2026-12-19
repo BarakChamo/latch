@@ -179,7 +179,7 @@ Abre el registro guardado para leer la salida completa sin volver a ejecutar las
 
 ### Darle al agente una oportunidad de actuar ante un fallo
 
-Con Latch v0.1.3 o posterior, establece `"turn_end_feedback": "continue_once"` en el nivel superior de `latch.json`. En los entornos compatibles, el agente recibe automáticamente el informe de fallo al final del turno y tiene una oportunidad de responder. No hace falta que envíes otro mensaje y Latch no repite la comprobación automáticamente. En Grok Build, esta opción requiere Latch v0.1.4 o posterior.
+Con Latch v0.1.3 o posterior, establece `"turn_end_feedback": "continue_once"` en el nivel superior de `latch.json`. En los entornos compatibles, el agente recibe automáticamente el informe de fallo al final del turno y tiene una oportunidad de responder. No hace falta que envíes otro mensaje. Desde la v0.1.12, cuando el agente vuelve a detenerse, Latch repite la comprobación una vez e informa del resultado. En Grok Build, esta opción requiere Latch v0.1.4 o posterior.
 
 [Agentes compatibles y cómo reciben los fallos](docs/usage.md#act-on-a-turn-end-failure)
 

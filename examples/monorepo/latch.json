@@ -1,0 +1,13 @@
+{
+  "nested": [
+    "packages/*"
+  ],
+  "defaults": {
+    "on_success": "output"
+  },
+  "hooks": {
+    "turn_end": {
+      "commands": "git status --short"
+    }
+  }
+}

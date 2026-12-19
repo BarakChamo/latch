@@ -179,7 +179,7 @@ Saved log: …/r-kgMl3D6EnjseUc7Nal1Wgf8Z.log
 
 ### 让智能体有机会处理失败
 
-使用 Latch v0.1.3 或更高版本时，可在 `latch.json` 的顶层设置 `"turn_end_feedback": "continue_once"`。在受支持的运行环境中，Latch 会自动传递轮末检查的失败报告，给智能体一次响应机会。你无需再发送消息，Latch 也不会自动重跑检查。Grok Build 使用此选项需要 Latch v0.1.4 或更高版本。
+使用 Latch v0.1.3 或更高版本时，可在 `latch.json` 的顶层设置 `"turn_end_feedback": "continue_once"`。在受支持的运行环境中，Latch 会自动传递轮末检查的失败报告，给智能体一次响应机会。你无需再发送消息。自 v0.1.12 起，智能体再次停止时，Latch 会重新检查一次并报告结果。Grok Build 使用此选项需要 Latch v0.1.4 或更高版本。
 
 [支持的智能体及其接收失败信息的方式](docs/usage.md#act-on-a-turn-end-failure)
 

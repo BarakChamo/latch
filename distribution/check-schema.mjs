@@ -12,6 +12,11 @@ const validate = new Ajv({ allowUnionTypes: true, strictTuples: false, strictReq
 test("accepts discovery defaults, legacy commands, and ordered filtered hooks", () => {
   for (const config of [
     readJson("../examples/python/latch.json"),
+    readJson("../examples/filters/latch.json"),
+    readJson("../examples/monorepo/latch.json"),
+    readJson("../examples/monorepo/packages/api/latch.json"),
+    readJson("../examples/monorepo/packages/web/latch.json"),
+    readJson("../examples/monorepo/vendor/lib/latch.json"),
     { commands: [["check", ""]], turn_end_feedback: "continue_once", agent_hint: true },
     { commands: "bun run lint" },
     { nested: ["packages/*", "apps/**"] },

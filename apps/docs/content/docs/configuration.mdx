@@ -16,6 +16,7 @@ finds the checks you want.
 | Which changes count | `paths` or `extensions` on an individual hook object. [Hook fields](#hook-fields) |
 | What checks report | `on_success` defaults to `"silent"`, and `on_failure` defaults to `"collect"`. Set these in `defaults` or override them per hook. [Ordering and overrides](#ordering-and-overrides) |
 | How much output to show | `failure_output` chooses an excerpt, compact diagnostics, the last few lines, or RTK. [Output modes](#failure-output-modes) |
+| Which checks a monorepo package adds | Top-level `nested` lists the folders whose own `latch.json` may add checks. [Nested configs](#nested-configs) |
 | Whether the agent responds automatically | Top-level `turn_end_feedback` defaults to `"report"`. Opt in to `"continue_once"` on supported harnesses. [Turn-end feedback](/docs/hooks#act-on-a-turn-end-failure) |
 
 ## Create a config
@@ -109,6 +110,8 @@ its first failure.
 
 <TypeTable type={{
   turn_end_feedback: { type: '"report" | "continue_once"', description: 'Since v0.1.3. Automatically give compatible agents one follow-up on failure, with no new user message. The next stop rechecks once and reports. Defaults to report.' },
+  agent_hint: { type: 'boolean', default: 'false', description: 'Since v0.1.12. Tell the agent once per session which checks Latch runs and when, so it does not run them itself. Sent with the first prompt on harnesses that deliver prompt context.' },
+  nested: { type: 'string[]', description: 'Since v0.1.12. Project-relative folder globs, such as packages/*, whose own latch.json adds checks when a file inside changes. Read from the root file only.' },
   defaults: { type: 'object', description: 'Default values for when, on_success, on_failure, failure_output, tail_lines, rtk_filter, and timeout.' },
   hooks: { type: 'object', description: 'Accepts after_edit and turn_end. Each event takes a hook object or an array of hook objects.' },
   commands: { type: 'string | string[][]', description: 'Legacy shorthand for turn-end commands. Use it as an alternative to hooks.' },
@@ -160,6 +163,48 @@ Set an event to `[]` to disable it, including discovery. Set `hooks` to
 
 Use `latch explain after_edit` or `latch explain turn_end` to see which
 commands and settings Latch resolved.
+
+## Nested configs
+
+With Latch v0.1.12 or later, a monorepo package can keep its checks in its
+own `latch.json`. The root file must allow the folder first.
+
+```json
+{
+  "nested": ["packages/*", "apps/*"],
+  "hooks": { "turn_end": { "commands": "npm run lint" } }
+}
+```
+
+```json
+{
+  "hooks": {
+    "after_edit": { "commands": "npx prettier --check src" },
+    "turn_end": { "paths": ["src/**"], "commands": "npm test" }
+  }
+}
+```
+
+The second file is `packages/api/latch.json`. With both in place, an edit to
+`packages/api/src/server.ts` runs the root lint, then `npm test` inside
+`packages/api`. An edit to `packages/web` runs nothing from `packages/api`.
+
+| Rule | Detail |
+| --- | --- |
+| Which folder owns a file | Its nearest parent folder that matches `nested` and has a `latch.json`. Only that folder's checks are added to the root's. |
+| Where commands run | Inside the nested folder. Its `paths` globs are relative to that folder. |
+| How often | Once per event for each touched folder, in path order, after the root's checks. |
+| What never runs | A `latch.json` outside the `nested` list, inside an ignored folder, or inside a submodule. Latch looks upward from each changed file and does not search the repository. |
+| Root-only settings | `turn_end_feedback`, `agent_hint`, and `nested`. A nested file's values for them are ignored. |
+| Config changed mid-turn | A nested `latch.json`, `package.json`, or `pyproject.toml` changed during a turn applies from the next prompt, like the root file. |
+| Without a comparison | Nested checks need the list of changed files. Outside Git, before the first commit, or when the comparison fails, only the root checks run. |
+
+Failure reports name the folder, for example
+`latch: command 2 ("npm") in packages/api failed`. `latch run` and the
+`run_turn_end` tool use the config of the folder they run in, so run them
+inside a package to run its checks by hand.
+
+[Runnable monorepo example](https://github.com/BarakChamo/latch/tree/main/examples/monorepo)
 
 ## Failure output modes
 

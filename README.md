@@ -256,13 +256,32 @@ for the default excerpt.
 
 [Runnable filter example](examples/filters/) · [Failure output modes](https://barakchamo.github.io/latch/docs/configuration/#failure-output-modes)
 
+### Monorepos
+
+With Latch v0.1.12 or later, a package can keep its checks in its own
+`latch.json`. The root file lists the folders that may do so.
+
+```json
+{
+  "nested": ["packages/*", "apps/*"],
+  "hooks": { "turn_end": { "commands": "npm run lint" } }
+}
+```
+
+When a changed file is inside one of those folders, Latch also runs that
+folder's checks, inside that folder. Packages the agent did not touch run
+nothing. A `latch.json` outside the list never runs.
+
+[Runnable monorepo example](examples/monorepo/) · [Nested configs](https://barakchamo.github.io/latch/docs/configuration/#nested-configs)
+
 ### Give the agent a chance to act on a failure
 
 With Latch v0.1.3 or later, set `"turn_end_feedback": "continue_once"` at the
 top level of `latch.json`. On supported agents, this delivers the failed
 turn-end report automatically and gives the agent one chance to respond
-without another message from you or an automatic recheck. Grok Build
-requires Latch v0.1.4 or later for this option.
+without another message from you. From v0.1.12, when the agent stops again
+Latch rechecks once and reports the result. Grok Build requires Latch v0.1.4
+or later for this option.
 
 [Supported agents and how they receive failures](docs/usage.md#act-on-a-turn-end-failure)
 
