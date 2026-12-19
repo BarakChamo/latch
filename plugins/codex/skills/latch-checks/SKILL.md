@@ -5,7 +5,7 @@ description: Latch runs this project's lint and test commands automatically afte
 
 # Latch checks
 
-- Do not rerun a check to confirm that it passed. No Latch output means it passed.
+- Do not run a check, `latch run`, or the `run_turn_end` tool to verify your own edits. No Latch output means the checks passed.
+- Running a check to investigate is fine, such as a test that already fails before you edit.
 - Fix what a failure reports, then continue. Latch checks the change again.
 - When a report omits output, run `latch output <path> --grep <text>` with its saved log path.
-- To check the turn without editing, run `latch run turn_end`.

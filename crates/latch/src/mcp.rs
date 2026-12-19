@@ -127,7 +127,7 @@ impl ServerHandler for ProjectDirectory {
         Ok(ListToolsResult::with_all_items(vec![
             self.tool(
                 RUN_TOOL,
-                "Run the project's configured Latch turn-end commands now and return their results. Commands may modify the workspace.",
+                "Run the project's configured Latch turn-end commands now and return their results. Latch hooks already run them at the end of each turn, so call this only when asked or when no hook report is expected. Commands may modify the workspace.",
                 Map::new(),
                 vec![],
             ),

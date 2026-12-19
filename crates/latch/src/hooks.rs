@@ -945,7 +945,7 @@ fn session_hint(harness: &Harness, event: &Event) -> Option<String> {
     let continues = turn_end.turn_end_feedback == config::TurnEndFeedback::ContinueOnce
         && !matches!(harness, Harness::Devin | Harness::Kiro);
     hint.push_str(if edit_feedback || continues {
-        " Do not run these commands yourself."
+        " Do not run them, or Latch's tools, to verify your edits. Running one to investigate an existing failure is fine."
     } else {
         " Turn-end results arrive with the next prompt; run `latch run turn_end` to check now."
     });

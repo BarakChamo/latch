@@ -2131,14 +2131,15 @@ fn agent_hint_describes_the_resolved_checks_once_per_session() {
         "Latch runs `npm run lint` automatically after each file edit and `npm test` at the end of the turn."
     ), "{hint}");
     assert!(hint.contains("starting \"Latch checks failed.\""), "{hint}");
+    // The agent may still run a check to investigate, such as a test that already fails.
     assert!(
-        hint.contains("Do not run these commands yourself."),
+        hint.contains("Do not run them, or Latch's tools, to verify your edits. Running one to investigate an existing failure is fine."),
         "{hint}"
     );
     assert!(hint.contains("latch output <path> --grep <text>"), "{hint}");
     assert!(!hint.contains("latch run turn_end"), "{hint}");
     // Roughly 70 tokens.
-    assert!(hint.split_whitespace().count() < 60, "{hint}");
+    assert!(hint.split_whitespace().count() < 70, "{hint}");
     assert_eq!(
         project.claude_code_hook("UserPromptSubmit", false),
         json!({})
