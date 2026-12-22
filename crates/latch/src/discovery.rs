@@ -1,6 +1,6 @@
 //! Converts native project scripts for Latch events into runner commands.
 
-use crate::config::HookName;
+use crate::config::{self, HookName};
 use serde::Deserialize;
 use std::{collections::BTreeMap, fmt, fs, io, path::Path};
 
@@ -90,10 +90,40 @@ fn manifest(directory: &Path, file: &'static str) -> Result<Option<Vec<u8>>, Dis
     }
 }
 
+/// Picks the manager declared or locked in the package, else in the nearest folder around it
+/// within the Git worktree, because workspaces keep both at their root.
 fn package_manager(
     directory: &Path,
     declared: Option<&str>,
 ) -> Result<&'static str, DiscoveryError> {
+    if let Some(manager) = local_manager(directory, declared)? {
+        return Ok(manager);
+    }
+    let directory = directory
+        .canonicalize()
+        .map_err(|error| DiscoveryError::Read("package.json", error))?;
+    let boundary = config::checkout(&directory).unwrap_or(&directory);
+    for around in directory
+        .ancestors()
+        .skip(1)
+        .take_while(|ancestor| ancestor.starts_with(boundary))
+    {
+        let declared = manifest(around, "package.json")?
+            .map(|package| serde_json::from_slice::<PackageJson>(&package))
+            .transpose()
+            .map_err(DiscoveryError::PackageJson)?
+            .and_then(|package| package.package_manager);
+        if let Some(manager) = local_manager(around, declared.as_deref())? {
+            return Ok(manager);
+        }
+    }
+    Ok("npm")
+}
+
+fn local_manager(
+    directory: &Path,
+    declared: Option<&str>,
+) -> Result<Option<&'static str>, DiscoveryError> {
     let managers = [
         ("npm", &["package-lock.json", "npm-shrinkwrap.json"][..]),
         ("pnpm", &["pnpm-lock.yaml"][..]),
@@ -106,6 +136,7 @@ fn package_manager(
             .iter()
             .map(|&(manager, _)| manager)
             .find(|&manager| manager == name)
+            .map(Some)
             .ok_or_else(|| DiscoveryError::UnsupportedManager(declared.into()));
     }
     let mut detected = None;
@@ -123,5 +154,5 @@ fn package_manager(
             }
         }
     }
-    Ok(detected.unwrap_or("npm"))
+    Ok(detected)
 }

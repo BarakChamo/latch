@@ -158,7 +158,7 @@ For a command in any language, add it to [`latch.json`](#configuration).
 | `after_edit` | `scripts["hook:afteredit"]` | `[project.scripts]` entry named `hook-afteredit` |
 | `turn_end` | `scripts["hook:turnend"]` | `[project.scripts]` entry named `hook-turnend` |
 
-For JavaScript, Latch chooses npm, pnpm, Yarn, or Bun using `packageManager`, then checks the local lockfile, then defaults to npm. For Python, define the names as console entry points in a packaged uv project. Latch calls them with `uv run`. See the runnable [TypeScript](../examples/typescript/) and [Python](../examples/python/) projects. If you already run a command such as `uv run pytest`, you can put that command directly in `latch.json`.
+For JavaScript, Latch chooses npm, pnpm, Yarn, or Bun using `packageManager`, then the local lockfile. A package with neither uses the nearest one above it in the Git worktree, such as a workspace root's. The default is npm. For Python, define the names as console entry points in a packaged uv project. Latch calls them with `uv run`. See the runnable [TypeScript](../examples/typescript/) and [Python](../examples/python/) projects. If you already run a command such as `uv run pytest`, you can put that command directly in `latch.json`.
 
 ## Configuration
 
