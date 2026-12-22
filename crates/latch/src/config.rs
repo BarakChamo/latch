@@ -335,7 +335,8 @@ impl TailLines {
     }
 }
 
-/// Seconds one command may run. The default stays under the 120-second harness hook timeouts.
+/// Seconds one command may run. The default stays under the 120-second harness hook timeouts,
+/// so the commands of one hook also share it.
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(try_from = "u64")]
 pub(crate) struct Timeout(u64);
@@ -371,7 +372,8 @@ pub(crate) struct HookEntry {
     pub(crate) failure_output: FailureOutput,
     pub(crate) tail_lines: TailLines,
     pub(crate) rtk_filter: RtkFilter,
-    pub(crate) timeout: Timeout,
+    /// `None` leaves the limit to whoever runs the command.
+    pub(crate) timeout: Option<Timeout>,
     pub(crate) filters: PathFilters,
     pub(crate) commands: Vec<Vec<String>>,
     /// The nested config directory, relative to the project root, that the commands run in.
@@ -807,7 +809,7 @@ fn resolve(
             .rtk_filter
             .or_else(|| defaults.rtk_filter.clone())
             .unwrap_or_default(),
-        timeout: hook.timeout.or(defaults.timeout).unwrap_or_default(),
+        timeout: hook.timeout.or(defaults.timeout),
         filters,
         commands,
         directory: None,

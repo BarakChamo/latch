@@ -1272,7 +1272,7 @@ fn check_workspace(
             continue_once: false,
         });
     }
-    let report = run::run(directory, entries, run::Reader::Agent);
+    let report = run::run(directory, entries, run::Reader::Hook);
     let outcome = if report.failed() {
         status::Outcome::Failed
     } else if !invalid.is_empty() {

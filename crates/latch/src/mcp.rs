@@ -172,7 +172,7 @@ impl ServerHandler for ProjectDirectory {
         output::prune_if_due();
         let result = match config::load(&directory, config::HookName::TurnEnd) {
             Ok(Some(entries)) => {
-                let report = run::run(&directory, entries.into_vec(), run::Reader::Agent);
+                let report = run::run(&directory, entries.into_vec(), run::Reader::Tool);
                 let message = report.message(&directory);
                 if report.failed() {
                     CallToolResult::error(vec![ContentBlock::text(message)])
