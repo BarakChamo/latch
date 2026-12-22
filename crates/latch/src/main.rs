@@ -146,7 +146,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let report = run::run(directory, entries.into_vec());
+    let report = run::run(directory, entries.into_vec(), run::Reader::Terminal);
     if let Err(error) = report.replay(io::stdout(), io::stderr()) {
         eprintln!("latch: could not report command output: {error}");
         return ExitCode::FAILURE;

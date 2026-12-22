@@ -567,9 +567,11 @@ impl NestedDirectories {
     }
 }
 
-/// Whether a path inside a config directory is a file that defines its commands.
+/// Whether a path names a file that can define commands for its own directory.
 pub(crate) fn defines_commands(path: &Path) -> bool {
-    path == Path::new(CONFIG_FILENAME) || MANIFESTS.iter().any(|file| path == Path::new(file))
+    path.file_name().is_some_and(|name| {
+        name == CONFIG_FILENAME || MANIFESTS.iter().any(|manifest| name == *manifest)
+    })
 }
 
 /// Resolves one nested directory's entries that apply to the paths changed inside it.
@@ -616,18 +618,66 @@ pub(crate) fn project_root(directory: &Path) -> PathBuf {
     directory.to_path_buf()
 }
 
-/// Hashes the files that define commands so a turn can detect config written during it.
+/// The nearest ancestor that holds a Git worktree, or `None` outside Git.
+pub(crate) fn checkout(directory: &Path) -> Option<&Path> {
+    directory
+        .ancestors()
+        .find(|ancestor| ancestor.join(".git").exists())
+}
+
+/// Whether the directory's own config or scripts define any check. An invalid config counts,
+/// because its error must be reported.
+pub(crate) fn is_configured(directory: &Path) -> bool {
+    [HookName::AfterEdit, HookName::TurnEnd]
+        .into_iter()
+        .any(|name| {
+            !matches!(load_with_source(directory, name),
+                Ok(loaded) if loaded.entries.is_none() && loaded.nested.is_none())
+        })
+}
+
+/// Hashes what defines commands so a turn can detect config written during it.
 pub(crate) fn fingerprint(directory: &Path) -> String {
     use sha2::Digest;
     let mut hash = sha2::Sha256::new();
     for file in [CONFIG_FILENAME].iter().chain(&MANIFESTS) {
         let contents = fs::read(directory.join(file)).ok();
-        hash.update([u8::from(contents.is_some())]);
-        let contents = contents.unwrap_or_default();
-        hash.update((contents.len() as u64).to_le_bytes());
-        hash.update(contents);
+        // Definitions have a fixed length, so an absent one cannot be confused with another file's.
+        hash.update(definition(Path::new(file), contents.as_deref()).unwrap_or_default());
+        hash.update([0]);
     }
     format!("{:x}", hash.finalize())
+}
+
+/// Hashes the part of a config file that decides which commands run: all of `latch.json`, and
+/// only the scripts and package manager of a manifest, so adding a dependency changes nothing.
+/// `None` means the file defines no commands. An unreadable manifest is hashed whole.
+pub(crate) fn definition(file: &Path, contents: Option<&[u8]>) -> Option<String> {
+    use sha2::Digest;
+    let contents = contents?;
+    let hash = |bytes: &[u8]| Some(format!("{:x}", sha2::Sha256::digest(bytes)));
+    let selected = match file.file_name()?.to_str()? {
+        "package.json" => serde_json::from_slice::<serde_json::Value>(contents)
+            .map(|package| serde_json::json!([package["scripts"], package["packageManager"]]))
+            .ok(),
+        "pyproject.toml" => toml::from_slice::<toml::Table>(contents)
+            .ok()
+            .and_then(|project| {
+                let scripts = project
+                    .get("project")
+                    .and_then(|table| table.get("scripts"));
+                serde_json::to_value([scripts]).ok()
+            }),
+        _ => None,
+    };
+    let Some(selected) = selected else {
+        return hash(contents);
+    };
+    let scripts = &selected[0];
+    if scripts.is_null() || scripts.as_object().is_some_and(serde_json::Map::is_empty) {
+        return None;
+    }
+    hash(selected.to_string().as_bytes())
 }
 
 /// Resolves the hook and reports the config file that was successfully read.

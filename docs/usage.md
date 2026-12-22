@@ -147,7 +147,10 @@ You can skip `latch.json` when Latch discovers the checks you want under the
 names below. `latch run` looks in the command working directory. Hooks use the
 nearest directory, up to the Git worktree root, that contains `latch.json`, or
 else `package.json` or `pyproject.toml`, so a session started in a subdirectory
-still checks the project.
+still checks the project. The project is chosen when you send a prompt. An
+agent that changes directory during a turn does not switch to another config.
+If it ends the turn in a different checkout, Latch says that checkout's checks
+did not run.
 For a command in any language, add it to [`latch.json`](#configuration).
 
 | Event | JavaScript and TypeScript in `package.json` | Python in `pyproject.toml` |
@@ -190,9 +193,10 @@ config and set `"$schema": "./latch.schema.json"`.
 - By default, `when` is `workspace_changed`, `on_success` is `silent`, and `on_failure` is `collect`. Use `always` to run unfiltered checks without changes, `output` to show passing output, or `stop` to stop the current command list on its first failure.
 - `timeout` limits each command to a number of seconds, 100 by default, which stays under the 120-second harness hook limits. At the deadline Latch stops the command, including processes it started on macOS and Linux, and reports it as failed. Latch also stops the running command when the harness stops Latch.
 - Set an event to `[]` to disable it, including discovery. Set `"hooks": {}` to disable both events.
-- Top-level `"agent_hint": true` tells the agent once per session which commands Latch runs and when, that silence means they passed, and whether to leave them to Latch. The hint is built from the resolved config and arrives with the first prompt on harnesses that deliver prompt context, all shipped integrations except Cursor and Grok Build. It is off by default.
+- Top-level `"agent_hint": true` tells the agent once per session which commands Latch runs and when, that silence means none failed, and whether to leave them to Latch. The hint is built from the resolved config and arrives with the first prompt on harnesses that deliver prompt context, all shipped integrations except Cursor and Grok Build. It is off by default.
 - Top-level `"nested": ["packages/*"]` lets directories that match those project-relative globs add checks from their own `latch.json`. See [Nested configs](#nested-configs). It is off by default.
-- Hooks apply changes to `latch.json`, `package.json`, or `pyproject.toml` made during a turn from the next prompt. Until then, they run nothing and report that the config changed.
+- Hooks apply config changes made during a turn from the next prompt. Until then, they run nothing and report that the config changed. This covers `latch.json`, `scripts` and `packageManager` in `package.json`, and `[project.scripts]` in `pyproject.toml`. Other manifest changes, such as a new dependency, do not hold checks.
+- Hook commands run with `AGENT=1`, unless `AGENT` is already set, so tools such as Bun print shorter diagnostics. `latch run` does not set it.
 
 ### Nested configs
 
@@ -210,7 +214,8 @@ root file must allow the directory first:
 - Nested commands run in their directory, and nested `paths` globs are relative to it. Each directory runs once per event, in path order, however many of its files changed.
 - A `latch.json` outside the `nested` list never runs. Latch does not search the repository: it looks upward from each changed file, so ignored folders and submodules are never read.
 - The root file owns `turn_end_feedback`, `agent_hint`, and `nested`. A nested file's values for them are ignored.
-- A nested `latch.json`, `package.json`, or `pyproject.toml` changed during a turn is held back until the next prompt, like the root file.
+- A nested config changed during a turn is held back until the next prompt, by the same rule as the root's.
+- An invalid nested config is reported by its folder. The root's and other folders' checks still run.
 - Nested checks need a known list of changed files. When Latch cannot compare the workspace, only the root checks run. `latch run` and the MCP `run_turn_end` tool use the config of the directory they run in, so run them inside a package for its checks.
 - Failure reports name the directory, such as `command 2 ("npm") in packages/api failed`.
 

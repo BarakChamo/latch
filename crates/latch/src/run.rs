@@ -36,6 +36,13 @@ struct Entry {
     rtk_filter: RtkFilter,
 }
 
+/// Who reads the output, which decides whether tools are asked for their agent format.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reader {
+    Agent,
+    Terminal,
+}
+
 #[derive(Clone, Copy)]
 enum Preview {
     Excerpt,
@@ -265,6 +272,8 @@ fn append_compact(message: &mut String, text: &str, original_bytes: usize) {
 fn looks_like_diagnostic(line: &str) -> bool {
     let prefix = utf8_prefix(line, 240).to_ascii_lowercase();
     prefix.starts_with("fail ")
+        || prefix.starts_with("(fail)")
+        || prefix.starts_with("<error")
         || prefix.starts_with("fail:")
         || prefix.starts_with("failed ")
         || prefix.starts_with("--- fail:")
@@ -286,7 +295,11 @@ fn utf8_prefix(text: &str, limit: usize) -> &str {
 }
 
 /// Runs entries in order with one report. A launch error counts as a failure.
-pub(crate) fn run(directory: &Path, entries: impl IntoIterator<Item = HookEntry>) -> Report {
+pub(crate) fn run(
+    directory: &Path,
+    entries: impl IntoIterator<Item = HookEntry>,
+    reader: Reader,
+) -> Report {
     let mut report = Report {
         failed: false,
         command_count: 0,
@@ -294,13 +307,19 @@ pub(crate) fn run(directory: &Path, entries: impl IntoIterator<Item = HookEntry>
     };
     let mut number = 0;
     for entry in entries {
-        run_entry(directory, entry, &mut report, &mut number);
+        run_entry(directory, entry, reader, &mut report, &mut number);
     }
     report.command_count = number;
     report
 }
 
-fn run_entry(directory: &Path, entry: HookEntry, report: &mut Report, number: &mut usize) {
+fn run_entry(
+    directory: &Path,
+    entry: HookEntry,
+    reader: Reader,
+    report: &mut Report,
+    number: &mut usize,
+) {
     for command in entry.commands {
         *number += 1;
         let (program, arguments) = command
@@ -311,10 +330,13 @@ fn run_entry(directory: &Path, entry: HookEntry, report: &mut Report, number: &m
             .as_ref()
             .map(|nested| directory.join(nested));
         let directory = nested.as_deref().unwrap_or(directory);
-        let (outcome, timed_out) = match execute(directory, program, arguments, entry.timeout) {
-            Ok((output, timed_out)) => (Ok(output), timed_out.then_some(entry.timeout.seconds())),
-            Err(error) => (Err(error), None),
-        };
+        let (outcome, timed_out) =
+            match execute(directory, program, arguments, entry.timeout, reader) {
+                Ok((output, timed_out)) => {
+                    (Ok(output), timed_out.then_some(entry.timeout.seconds()))
+                }
+                Err(error) => (Err(error), None),
+            };
         let failed = timed_out.is_some()
             || outcome
                 .as_ref()
@@ -345,6 +367,7 @@ fn execute(
     program: &str,
     arguments: &[String],
     timeout: Timeout,
+    reader: Reader,
 ) -> io::Result<(Output, bool)> {
     // File-backed streams let the deadline loop poll without draining pipes.
     let mut stdout = tempfile::tempfile()?;
@@ -356,6 +379,10 @@ fn execute(
         .stdin(Stdio::null())
         .stdout(stdout.try_clone()?)
         .stderr(stderr.try_clone()?);
+    // Bun and other tools print shorter, tagged diagnostics when this is set.
+    if reader == Reader::Agent && std::env::var_os("AGENT").is_none() {
+        command.env("AGENT", "1");
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt as _;
@@ -468,6 +495,7 @@ mod tests {
             "sh",
             &["-c".into(), script.into()],
             Timeout::try_from(1).unwrap(),
+            Reader::Agent,
         )
         .unwrap();
         assert!(timed_out);
@@ -516,6 +544,7 @@ mod tests {
             "sh",
             &["-c".into(), "echo out; echo err >&2; exit 3".into()],
             Timeout::default(),
+            Reader::Agent,
         )
         .unwrap();
         assert!(!timed_out);

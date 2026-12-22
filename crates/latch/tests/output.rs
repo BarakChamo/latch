@@ -455,3 +455,43 @@ fn retrieval_rejects_paths_and_empty_search_terms() {
         );
     }
 }
+
+#[test]
+fn compact_output_keeps_bun_failures_and_asks_tools_for_agent_output() {
+    let directory = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    // Given output shaped like `bun test` and `bun lint`, too long to show in full
+    let script = r#"
+        i=0; while [ $i -lt 200 ]; do echo "(pass) module > case $i"; i=$((i+1)); done
+        echo '(fail) cart > adds tax [0.04ms]'
+        echo '<error file="src/cart.ts" line="3" column="7" rule="no-debugger">'
+        i=0; while [ $i -lt 9 ]; do echo "trailing summary $i"; i=$((i+1)); done
+        echo "AGENT=$AGENT" >&2; exit 1"#;
+    let commands = json!([["sh", "-c", script]]);
+    fs::write(
+        directory.path().join("latch.json"),
+        json!({"hooks":{"turn_end":{
+            "when":"always","failure_output":"compact","commands":commands
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    let run = |agent: Option<&str>| {
+        let mut command = latch(directory.path(), state.path());
+        command.env_remove("AGENT");
+        command.envs(agent.map(|agent| ("AGENT", agent)));
+        command
+    };
+
+    let report = hook_report_with(run(None), directory.path());
+    assert!(report.contains("(fail) cart > adds tax"), "{report}");
+    assert!(report.contains(r#"<error file="src/cart.ts""#), "{report}");
+    assert!(report.contains("AGENT=1"), "{report}");
+    // A value the harness already set wins.
+    let report = hook_report_with(run(Some("custom")), directory.path());
+    assert!(report.contains("AGENT=custom"), "{report}");
+
+    // People read `latch run` in a terminal or CI, so it does not ask for agent output.
+    let output = run(None).args(["run", "turn_end"]).output().unwrap();
+    assert!(String::from_utf8_lossy(&output.stderr).contains("AGENT=\n"));
+}

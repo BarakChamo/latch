@@ -1,11 +1,14 @@
 ---
 name: latch-checks
-description: Latch runs this project's lint and test commands automatically after file edits and at the end of each turn. Silence means the checks passed. Failures arrive as hook output starting with "Latch checks failed." Use when deciding whether to run project checks yourself or when a Latch failure appears.
+description: Latch can run this project's lint and test commands automatically after file edits and at the end of each turn. Failures arrive as hook output starting with "Latch checks failed." Silence is a pass only for checks that `latch_status` shows are configured. Use when deciding whether to run project checks yourself or when a Latch failure appears.
 ---
 
 # Latch checks
 
-- Do not run a check, `latch run`, or the `run_turn_end` tool to verify your own edits. No Latch output means the checks passed.
+- Call `latch_status` once before relying on Latch. It covers an edit only when an event lists `commands` and its `paths` and `extensions` match the file, or when the file is in a `nested` folder with its own checks.
+- If nothing covers the edit, or you cannot confirm it, run the project's checks yourself.
+- For covered edits, do not run a check, `latch run`, or the `run_turn_end` tool to verify them. No Latch output means none of those checks failed.
+- If Latch says it held or did not run checks, treat them as not run.
 - Running a check to investigate is fine, such as a test that already fails before you edit.
 - Fix what a failure reports, then continue. Latch checks the change again.
 - When a report omits output, run `latch output <path> --grep <text>` with its saved log path.

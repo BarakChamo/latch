@@ -449,8 +449,12 @@ fn a_broken_nested_config_is_reported_by_its_folder() {
     repo.write("packages/web/latch.json", "{ not json");
     let repo = repo.commit();
 
-    let (ran, reply) = repo.turn(|| repo.write("packages/web/src/main.rs", "edited"));
-    assert_eq!(ran, [""; 0]);
+    // Then the root's and the other package's checks still run beside the error.
+    let (ran, reply) = repo.turn(|| {
+        repo.write("packages/web/src/main.rs", "edited");
+        repo.write("packages/api/src/main.rs", "first");
+    });
+    assert_eq!(ran, ["root", "api@packages/api"]);
     assert!(
         reply.contains("packages/web: could not parse latch.json"),
         "{reply}"
@@ -551,4 +555,51 @@ fn only_the_root_file_decides_whether_a_failed_turn_continues() {
         .1;
     assert!(reply.contains("Review the Latch failure below"), "{reply}");
     assert!(reply.contains("in packages/api failed"), "{reply}");
+}
+
+#[test]
+fn a_dependency_added_to_a_package_does_not_hold_its_checks() {
+    let repo = Monorepo::new(&["packages/*"]);
+    repo.write("packages/api/package.json", r#"{"scripts":{"dev":"x"}}"#);
+    let repo = repo.commit();
+    let depend = |name: &str| {
+        repo.write(
+            "packages/api/package.json",
+            &format!(r#"{{"scripts":{{"dev":"x"}},"dependencies":{{"{name}":"1"}}}}"#),
+        );
+    };
+    repo.prompt();
+    // The second edit starts from an already changed manifest, so Git has no copy to compare.
+    for name in ["zod", "hono"] {
+        let (ran, reply) = repo.tool("Bash", name, || depend(name));
+        assert_eq!(ran, ["root-edit", "api-edit@packages/api"], "{reply}");
+    }
+    assert_eq!(repo.stop().0, ["root", "api@packages/api"]);
+
+    // Given the manifest was already modified at the prompt
+    assert_eq!(repo.turn(|| depend("vite")).0, ["root", "api@packages/api"]);
+}
+
+#[test]
+fn moving_into_a_package_keeps_the_project_the_prompt_started_in() {
+    let repo = Monorepo::new(&["packages/*"]).commit();
+    let api = repo.root.join("packages/api");
+    let from_api = |event: &str| {
+        let reply = repo.hook(
+            "claude-code",
+            "session",
+            json!({"hook_event_name": event, "cwd": api}),
+        );
+        (repo.ran(), reply)
+    };
+
+    // When the agent changes directory during the turn, then the root's checks still run.
+    repo.prompt();
+    repo.write("packages/api/src/main.rs", "edited");
+    assert_eq!(from_api("Stop").0, ["root", "api@packages/api"]);
+
+    // The shell can still be there at the next prompt, which must not narrow the project.
+    from_api("UserPromptSubmit");
+    repo.write("packages/web/src/main.rs", "edited");
+    assert_eq!(from_api("Stop").0, ["root", "web@packages/web"]);
 }

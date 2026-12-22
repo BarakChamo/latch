@@ -196,7 +196,8 @@ The second file is `packages/api/latch.json`. With both in place, an edit to
 | How often | Once per event for each touched folder, in path order, after the root's checks. |
 | What never runs | A `latch.json` outside the `nested` list, inside an ignored folder, or inside a submodule. Latch looks upward from each changed file and does not search the repository. |
 | Root-only settings | `turn_end_feedback`, `agent_hint`, and `nested`. A nested file's values for them are ignored. |
-| Config changed mid-turn | A nested `latch.json`, `package.json`, or `pyproject.toml` changed during a turn applies from the next prompt, like the root file. |
+| Config changed mid-turn | A nested `latch.json`, or the scripts in a nested `package.json` or `pyproject.toml`, changed during a turn applies from the next prompt, like the root's. A new dependency does not hold checks. |
+| Invalid config | Reported by its folder. The root's and other folders' checks still run. |
 | Without a comparison | Nested checks need the list of changed files. Outside Git, before the first commit, or when the comparison fails, only the root checks run. |
 
 Failure reports name the folder, for example

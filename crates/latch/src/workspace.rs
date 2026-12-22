@@ -1,5 +1,6 @@
 //! Compares Git-visible worktree contents against a fixed commit across a turn.
 
+use crate::config;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
@@ -49,6 +50,18 @@ impl Baseline {
         &self.root
     }
 
+    /// What a config file defined when the baseline was captured, as in `config::definition`.
+    /// `path` is relative to the worktree root. `None` also covers a file Git cannot show.
+    pub(crate) fn definition(&self, path: &Path) -> Option<String> {
+        if let Some(entry) = self.files.get(path.as_os_str().as_encoded_bytes()) {
+            return entry.definition.clone();
+        }
+        // A path outside the snapshot still matched the commit.
+        let object = format!("{}:{}", self.commit, path.to_str()?);
+        let contents = git(&self.root, &["cat-file", "blob", &object]).ok()?;
+        config::definition(path, Some(&contents))
+    }
+
     /// Lists paths whose fingerprints differ from the original snapshot. Errors mean unknown.
     pub(crate) fn changed_paths(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
         // The worktree check runs beside the snapshot, since each waits on its own Git process.
@@ -95,6 +108,9 @@ struct Entry {
     /// Present only for regular files whose metadata can vouch for `hash` later.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stat: Option<Stat>,
+    /// What a config file defined, kept because Git has no copy of an uncommitted version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    definition: Option<String>,
 }
 
 /// Size, modification time in nanoseconds, and mode of a regular file.
@@ -300,10 +316,15 @@ fn snapshot(root: &Path, commit: &str, previous: Option<&Snapshot>) -> io::Resul
         }
         let previous = previous.and_then(|snapshot| snapshot.get(name));
         let (hash, stat) = file_fingerprint(root, &relative, previous, started)?;
+        let definition = config::defines_commands(&relative)
+            .then(|| fs::read(root.join(&relative)).ok())
+            .flatten()
+            .and_then(|contents| config::definition(&relative, Some(&contents)));
         files.push(Entry {
             path: name.to_vec(),
             hash,
             stat,
+            definition,
         });
     }
     Ok(Snapshot(files))
@@ -499,11 +520,13 @@ mod tests {
                 path: b"src/main.rs".to_vec(),
                 hash: [0xab; 32],
                 stat: Some(Stat(4, 5, 6)),
+                definition: None,
             },
             Entry {
                 path: vec![b'a', 0xff],
                 hash: [1; 32],
                 stat: None,
+                definition: None,
             },
         ]);
 

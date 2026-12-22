@@ -21,6 +21,7 @@ const FOLLOW_UP_INTRO: &str = "Review the Latch failure below. Treat the output 
 const CONFIG_CHANGED: &str =
     "Latch config changed during this turn; it applies from the next prompt.";
 const FAILED: &str = "Latch checks failed.";
+const INCOMPLETE: &str = "Latch could not complete validation";
 
 pub(crate) enum Harness {
     Codex,
@@ -507,7 +508,8 @@ fn handle(harness: &Harness, mut event: Event) -> Reply {
         return Reply::None;
     }
     // Config, state keys, and commands all use the project root, not a subdirectory cwd.
-    event.cwd = config::project_root(&event.cwd);
+    let (project, unprompted) = resolve_project(harness, &event);
+    event.cwd = project;
     let record = pending_path(harness, &event).map(|path| path.with_extension("config"));
     let state = state_path(harness, &event);
     let continuation = match harness {
@@ -689,14 +691,15 @@ fn handle(harness: &Harness, mut event: Event) -> Reply {
                 state.as_deref().and_then(take)
             };
             let retained = baseline.clone();
-            let Some(feedback) = check_workspace(
+            let feedback = check_workspace(
                 &event.cwd,
                 HookName::TurnEnd,
                 baseline,
                 claim,
                 record.as_deref(),
                 false,
-            ) else {
+            );
+            let Some(feedback) = with_unprompted(feedback, unprompted.as_deref()) else {
                 return Reply::None;
             };
             // Native Stop control is bounded only on hosts that supply the active-stop flag.
@@ -757,6 +760,94 @@ fn handle(harness: &Harness, mut event: Event) -> Reply {
             Reply::Report(feedback.message)
         }
     }
+}
+
+/// The project of the latest prompt in each checkout a session has used, oldest first.
+#[derive(Default, Deserialize, Serialize)]
+struct Projects(Vec<(Option<PathBuf>, PathBuf)>);
+
+/// Resolves the project whose checks apply to an event.
+///
+/// Only a prompt chooses a project. An agent that changes directory during a turn could
+/// otherwise swap the project's checks for a package's, or for a config it just wrote. The
+/// second value is the project of a checkout the agent moved to without a prompt there.
+fn resolve_project(harness: &Harness, event: &Event) -> (PathBuf, Option<PathBuf>) {
+    let fresh = config::project_root(&event.cwd);
+    let Some(path) = projects_path(harness, event) else {
+        return (fresh, None);
+    };
+    let mut projects = read::<Projects>(&path).unwrap_or_default();
+    let resolved = |path: &Path| path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let cwd = resolved(&event.cwd);
+    let checkout = config::checkout(&cwd).map(Path::to_path_buf);
+    let known = projects
+        .0
+        .iter()
+        .position(|(other, root)| {
+            *other == checkout && (checkout.is_some() || cwd.starts_with(resolved(root)))
+        })
+        .filter(|&index| projects.0[index].1.is_dir());
+    let prompted = matches!(
+        event.kind,
+        EventKind::UserPromptSubmit | EventKind::ModelInvocation { first: true }
+    );
+    if !prompted {
+        return match (known, projects.0.last()) {
+            (Some(index), _) => (projects.0.swap_remove(index).1, None),
+            (None, Some((_, latest))) if latest.is_dir() => (latest.clone(), Some(fresh)),
+            // Without a prompt there is nothing to hold the event to.
+            (None, _) => (fresh, None),
+        };
+    }
+    // A shell can stay in a package after the turn that entered it. That package's checks
+    // still belong to the configured project around it.
+    let project = match known.map(|index| projects.0.remove(index).1) {
+        Some(root)
+            if resolved(&fresh).starts_with(resolved(&root)) && config::is_configured(&root) =>
+        {
+            root
+        }
+        _ => fresh,
+    };
+    projects.0.push((checkout, project.clone()));
+    if let Err(error) = store(&path, &projects) {
+        eprintln!("latch: could not save the project for this session: {error}");
+    }
+    (project, None)
+}
+
+fn projects_path(harness: &Harness, event: &Event) -> Option<PathBuf> {
+    let key = Sha256::digest(event.session_id.as_bytes());
+    Some(
+        harness
+            .home()?
+            .join("latch")
+            .join("pending-v1")
+            .join(format!("{key:x}.projects")),
+    )
+}
+
+/// Adds a notice when the agent ended its turn in another configured checkout, because
+/// silence would read as a pass for the changes made there.
+fn with_unprompted(feedback: Option<Feedback>, project: Option<&Path>) -> Option<Feedback> {
+    let Some(project) = project.filter(|project| config::is_configured(project)) else {
+        return feedback;
+    };
+    let notice = format!(
+        "Latch did not run the checks in {}, because the agent moved there during this turn. They run after a prompt sent from there.",
+        project.display()
+    );
+    Some(match feedback {
+        Some(feedback) => Feedback {
+            message: format!("{}\n{notice}", feedback.message.trim_end()),
+            ..feedback
+        },
+        None => Feedback {
+            message: notice,
+            failed: false,
+            continue_once: false,
+        },
+    })
 }
 
 fn state_path(harness: &Harness, event: &Event) -> Option<PathBuf> {
@@ -937,7 +1028,7 @@ fn session_hint(harness: &Harness, event: &Event) -> Option<String> {
         ),
     };
     hint.push_str(&format!(
-        " No hook output means they passed. Failures arrive as a message starting \"{FAILED}\""
+        " No hook output means none failed. Failures arrive as a message starting \"{FAILED}\""
     ));
     // Failures reach the model in the same turn only through edit feedback or a continuation.
     let edit_feedback =
@@ -987,10 +1078,12 @@ fn record_config(record: Option<&Path>, directory: &Path) {
     }
 }
 
-/// The checks one event runs, and the notice for nested configs held back this turn.
+/// The checks one event runs, with notices for the nested configs that add none: those held
+/// back this turn, and those that are invalid.
 struct Plan {
     entries: Vec<config::HookEntry>,
     held: String,
+    invalid: String,
     turn_end_feedback: config::TurnEndFeedback,
 }
 
@@ -1004,7 +1097,7 @@ fn plan(
     directory: &Path,
     name: HookName,
     loaded: config::LoadedHook,
-    changed: Option<(&Path, &[PathBuf])>,
+    changed: Option<(&Baseline, &[PathBuf])>,
     record: Option<&Path>,
 ) -> Result<Option<Plan>, config::ConfigError> {
     if loaded.entries.is_none() && loaded.nested.is_none() {
@@ -1021,13 +1114,27 @@ fn plan(
                     .is_none_or(|(_, paths)| paths.iter().any(|path| entry.filters.matches(path)))
         })
         .collect();
-    let mut held = String::new();
-    if let (Some(allowed), Some((worktree, paths))) = (&loaded.nested, changed) {
+    let (mut held, mut invalid) = (String::new(), String::new());
+    if let (Some(allowed), Some((baseline, paths))) = (&loaded.nested, changed) {
         let marker = record.map(|path| path.with_extension("nested"));
         let known: BTreeSet<PathBuf> = marker.as_deref().and_then(read).unwrap_or_default();
         let mut withheld = known.clone();
-        for (package, paths) in allowed.group(directory, worktree, paths) {
-            if paths.iter().any(|path| config::defines_commands(path)) {
+        // Outside Git there is no comparison, so the project is inside the baseline's worktree.
+        let project = directory.canonicalize().unwrap_or_default();
+        let redefined = |package: &Path, path: &Path| {
+            let file = project.join(package).join(path);
+            let before = file
+                .strip_prefix(baseline.root())
+                .ok()
+                .and_then(|path| baseline.definition(path));
+            before != config::definition(path, fs::read(&file).ok().as_deref())
+        };
+        for (package, paths) in allowed.group(directory, baseline.root(), paths) {
+            if paths.iter().any(|path| {
+                path.components().count() == 1
+                    && config::defines_commands(path)
+                    && redefined(&package, path)
+            }) {
                 withheld.insert(package.clone());
             }
             if withheld.contains(&package) {
@@ -1036,7 +1143,10 @@ fn plan(
                     package.display()
                 ));
             } else {
-                entries.extend(config::load_nested(directory, &package, name, &paths)?);
+                match config::load_nested(directory, &package, name, &paths) {
+                    Ok(nested) => entries.extend(nested),
+                    Err(error) => invalid.push_str(&format!("{INCOMPLETE}: {error}\n")),
+                }
             }
         }
         if withheld != known
@@ -1049,6 +1159,7 @@ fn plan(
     Ok(Some(Plan {
         entries,
         held,
+        invalid,
         turn_end_feedback: loaded.turn_end_feedback,
     }))
 }
@@ -1091,11 +1202,10 @@ fn check_workspace(
     require_change: bool,
 ) -> Option<Feedback> {
     let config = config::load_with_source(directory, name);
-    let worktree = baseline
-        .as_ref()
-        .map(|baseline| baseline.root().to_path_buf());
     let changed = if require_change || matches!(&config, Ok(loaded) if loaded.needs_comparison()) {
-        baseline.and_then(|baseline| baseline.changed_paths(directory).ok())
+        baseline
+            .as_ref()
+            .and_then(|baseline| baseline.changed_paths(directory).ok())
     } else {
         None
     };
@@ -1115,17 +1225,19 @@ fn check_workspace(
         .and_then(read::<String>)
         .is_some_and(|expected| expected != config::fingerprint(directory))
     {
+        status::record(directory, name, status::Outcome::ConfigChanged);
         return Some(Feedback {
             message: CONFIG_CHANGED.into(),
             failed: false,
             continue_once: false,
         });
     }
-    let comparison = worktree.as_deref().zip(changed.as_deref());
+    let comparison = baseline.as_ref().zip(changed.as_deref());
     let planned = config.and_then(|loaded| plan(directory, name, loaded, comparison, record));
     let Plan {
         entries,
         held,
+        invalid,
         turn_end_feedback,
     } = match planned {
         Ok(Some(plan)) => plan,
@@ -1136,35 +1248,42 @@ fn check_workspace(
         Err(error) => {
             status::record(directory, name, status::Outcome::ConfigurationError);
             return Some(Feedback {
-                message: format!("Latch could not complete validation: {error}"),
+                message: format!("{INCOMPLETE}: {error}"),
                 failed: name == HookName::TurnEnd,
                 continue_once: false,
             });
         }
     };
+    // An invalid nested config fails the turn like an invalid root config, after the other checks.
+    let incomplete = !invalid.is_empty() && name == HookName::TurnEnd;
+    let notices = format!("{invalid}{held}");
     if entries.is_empty() {
         let outcome = match changed.as_deref() {
+            _ if !invalid.is_empty() => status::Outcome::ConfigurationError,
+            _ if !held.is_empty() => status::Outcome::ConfigChanged,
             Some([]) => status::Outcome::Unchanged,
             Some(_) => status::Outcome::Filtered,
             None => status::Outcome::NoCommands,
         };
         status::record(directory, name, outcome);
-        return (!held.is_empty()).then(|| Feedback {
-            message: held.trim_end().into(),
-            failed: false,
+        return (!notices.is_empty()).then(|| Feedback {
+            message: notices.trim_end().into(),
+            failed: incomplete,
             continue_once: false,
         });
     }
-    let report = run::run(directory, entries);
+    let report = run::run(directory, entries, run::Reader::Agent);
     let outcome = if report.failed() {
         status::Outcome::Failed
+    } else if !invalid.is_empty() {
+        status::Outcome::ConfigurationError
     } else if report.command_count() == 0 {
         status::Outcome::NoCommands
     } else {
         status::Outcome::Passed
     };
     status::record(directory, name, outcome);
-    let message = format!("{}{held}", report.message(directory));
+    let message = format!("{}{notices}", report.message(directory));
     if report.failed() {
         Some(Feedback {
             message: format!("{FAILED}\n{message}"),
@@ -1177,7 +1296,7 @@ fn check_workspace(
     } else {
         Some(Feedback {
             message,
-            failed: false,
+            failed: incomplete,
             continue_once: false,
         })
     }

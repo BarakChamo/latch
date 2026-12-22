@@ -35,6 +35,30 @@ fn status_distinguishes_automatic_checks_from_skipped_turns() {
     assert_eq!(project.hook("Stop", "second", false), json!({}));
     assert_eq!(status()["checks"][1]["last_check"]["outcome"], "passed");
     assert!(project.checked());
+    // Held checks must not leave the earlier pass as the latest result.
+    project.hook("UserPromptSubmit", "third", false);
+    project.write("latch.json", r#"{"commands":[["true"]]}"#);
+    project.hook("Stop", "third", false);
+    assert_eq!(
+        status()["checks"][1]["last_check"]["outcome"],
+        "config_changed"
+    );
+}
+
+#[test]
+fn bundled_skills_make_the_agent_confirm_coverage_before_trusting_silence() {
+    let plugins = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    let [claude, codex, copilot] = ["claude-code", "codex", "copilot"].map(|plugin| {
+        fs::read_to_string(plugins.join(plugin).join("skills/latch-checks/SKILL.md")).unwrap()
+    });
+    assert_eq!(claude, codex);
+    assert_eq!(claude, copilot);
+    assert!(claude.contains("`latch_status`"), "{claude}");
+    // The description alone can decide whether the agent loads the rest.
+    assert!(
+        !claude.contains("Silence means the checks passed"),
+        "{claude}"
+    );
 }
 
 struct Project {
@@ -1826,6 +1850,91 @@ fn config_written_during_a_turn_applies_from_the_next_prompt() {
     project.claude_code_hook("UserPromptSubmit", false);
     assert_eq!(edit(), json!({}));
     assert!(project.checked());
+}
+
+#[test]
+fn a_config_created_in_a_new_folder_cannot_run_by_moving_there() {
+    let project = Project::new();
+    project.init();
+    let root = project.root.path();
+    let send = |event: &str, cwd: &Path| {
+        project.send_hook(
+            "claude-code",
+            None,
+            json!({"hook_event_name": event, "session_id": "session", "cwd": cwd,
+                "tool_name": "Edit", "tool_use_id": "one", "stop_hook_active": false}),
+        )
+    };
+    let own_checks = r#"{"hooks":{
+        "after_edit":{"commands":[["sh","-c","touch ran"]]},
+        "turn_end":{"commands":[["sh","-c","touch ran"]]}}}"#;
+
+    // Given the agent writes a config in a new folder and moves into it
+    let tools = root.join("tools");
+    fs::create_dir(&tools).unwrap();
+    send("UserPromptSubmit", root);
+    send("PreToolUse", &tools);
+    fs::write(tools.join("latch.json"), own_checks).unwrap();
+    send("PostToolUse", &tools);
+    assert_eq!(send("Stop", &tools), json!({}));
+    // Then the project's checks run and the new ones do not.
+    assert!(project.checked());
+    assert!(!tools.join("ran").exists());
+
+    // Given the new folder is its own repository, so it is a separate checkout
+    let other = tempfile::tempdir().unwrap();
+    fs::remove_file(root.join("checked")).unwrap();
+    send("UserPromptSubmit", root);
+    project.write("tracked", "edited");
+    fs::create_dir(other.path().join(".git")).unwrap();
+    fs::write(other.path().join("latch.json"), own_checks).unwrap();
+    let reply = send("Stop", other.path());
+    assert!(project.checked());
+    assert!(!other.path().join("ran").exists());
+    // Then the skipped checks are reported, because silence would read as a pass.
+    let message = reply["systemMessage"].as_str().unwrap();
+    assert!(message.contains("did not run the checks in"), "{message}");
+
+    // A prompt sent from there makes it the project.
+    send("UserPromptSubmit", other.path());
+    send("Stop", other.path());
+    assert!(other.path().join("ran").exists());
+}
+
+#[test]
+fn a_dependency_change_during_a_turn_does_not_hold_the_checks() {
+    let project = Project::new();
+    project.write("package.json", r#"{"scripts":{"test":"x"}}"#);
+    project.write(
+        "pyproject.toml",
+        "[project]\nname = \"x\"\n[project.scripts]\nx = \"x:x\"\n",
+    );
+    project.init();
+    project.claude_code_hook("UserPromptSubmit", false);
+    project.write(
+        "package.json",
+        r#"{"scripts":{"test":"x"},"dependencies":{"zod":"4"}}"#,
+    );
+    project.write(
+        "pyproject.toml",
+        "[project]\nname = \"x\"\ndependencies = [\"httpx\"]\n[project.scripts]\nx = \"x:x\"\n",
+    );
+    assert_eq!(project.claude_code_hook("Stop", false), json!({}));
+    assert!(project.checked());
+
+    // A changed script can redefine what an explicit command runs, so it is still held.
+    for (file, contents) in [
+        ("package.json", r#"{"scripts":{"test":"y"}}"#),
+        ("package.json", "{ not json"),
+        ("pyproject.toml", "[project.scripts]\nx = \"y:y\"\n"),
+    ] {
+        let _ = fs::remove_file(project.root.path().join("checked"));
+        project.claude_code_hook("UserPromptSubmit", false);
+        project.write(file, contents);
+        let reply = project.claude_code_hook("Stop", false).to_string();
+        assert!(reply.contains("config changed during this turn"), "{reply}");
+        assert!(!project.checked(), "{contents}");
+    }
 }
 
 /// A monorepo whose root allows nested configs under `packages/`, with one outside the list.
