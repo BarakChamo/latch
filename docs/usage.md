@@ -48,7 +48,7 @@ the turn once and reports the result.
 | `after_edit` | Before and after a supported native file edit. In Claude Code, Codex, Copilot, OpenCode, Pi, and Antigravity, also around a shell command, which runs checks only when it changed the workspace. | Fast lint, formatting, or type checks. |
 | `turn_end` | At the start and end of a turn. Includes changes made with shell commands. | Test suites and checks that only need to run once per changed turn. |
 
-Latch compares Git-visible paths and contents. An existing uncommitted change only triggers a check if it changes during that event. Linked Git worktrees have their own baselines. If Latch can’t reliably compare the workspace, it runs configured checks without applying change-based filters.
+Latch compares Git-visible paths and contents. An existing uncommitted change only triggers a check if it changes during that event. Linked Git worktrees have their own baselines. If Latch can’t reliably compare the workspace, it runs configured checks without applying change-based filters. In Claude Code, Codex, Copilot, OpenCode, and Pi, a second stop without a new prompt only checks what changed since the last one.
 
 Passing checks are quiet by default. Filter by path or extension to run
 only relevant checks, and use compact failure output to make diagnostics

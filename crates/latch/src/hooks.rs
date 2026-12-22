@@ -545,6 +545,7 @@ fn handle(harness: &Harness, mut event: Event) -> Reply {
                             None,
                             record.as_deref(),
                             false,
+                            &mut None,
                         )
                     {
                         defer_report(harness, &event, feedback.message);
@@ -637,6 +638,7 @@ fn handle(harness: &Harness, mut event: Event) -> Reply {
                 None,
                 record.as_deref(),
                 shell,
+                &mut None,
             ) {
                 Some(feedback)
                     if matches!(harness, Harness::OpenHands | Harness::Antigravity(_)) =>
@@ -691,6 +693,12 @@ fn handle(harness: &Harness, mut event: Event) -> Reply {
                 state.as_deref().and_then(take)
             };
             let retained = baseline.clone();
+            // Hosts that accept a Stop without a prompt can send more than one per prompt, such
+            // as after background work. Each one checks what changed since the last.
+            let repeats = !harness.requires_prompt_for_stop();
+            let mut latest = (repeats && baseline.is_none())
+                .then(|| turn_baseline(&event.cwd))
+                .flatten();
             let feedback = check_workspace(
                 &event.cwd,
                 HookName::TurnEnd,
@@ -698,7 +706,16 @@ fn handle(harness: &Harness, mut event: Event) -> Reply {
                 claim,
                 record.as_deref(),
                 false,
+                &mut latest,
             );
+            // Saved only now, so a Stop the harness cut short leaves its changes unchecked.
+            if repeats
+                && latest.is_some()
+                && let Some(path) = &state
+                && let Err(error) = store(path, &latest)
+            {
+                eprintln!("latch: could not save workspace baseline: {error}");
+            }
             let Some(feedback) = with_unprompted(feedback, unprompted.as_deref()) else {
                 return Reply::None;
             };
@@ -1193,6 +1210,8 @@ struct Feedback {
     continue_once: bool,
 }
 
+/// Runs the checks an event needs. `latest` receives the workspace contents that were compared
+/// before the checks ran, when a comparison was possible.
 fn check_workspace(
     directory: &Path,
     name: HookName,
@@ -1200,12 +1219,17 @@ fn check_workspace(
     claim: Option<&Path>,
     record: Option<&Path>,
     require_change: bool,
+    latest: &mut Option<Baseline>,
 ) -> Option<Feedback> {
     let config = config::load_with_source(directory, name);
     let changed = if require_change || matches!(&config, Ok(loaded) if loaded.needs_comparison()) {
         baseline
             .as_ref()
-            .and_then(|baseline| baseline.changed_paths(directory).ok())
+            .and_then(|baseline| baseline.compare(directory).ok())
+            .map(|(changed, current)| {
+                *latest = Some(current);
+                changed
+            })
     } else {
         None
     };

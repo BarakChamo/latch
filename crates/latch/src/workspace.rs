@@ -62,8 +62,9 @@ impl Baseline {
         config::definition(path, Some(&contents))
     }
 
-    /// Lists paths whose fingerprints differ from the original snapshot. Errors mean unknown.
-    pub(crate) fn changed_paths(&self, directory: &Path) -> io::Result<Vec<PathBuf>> {
+    /// Lists paths whose fingerprints differ from the original snapshot, with a baseline of
+    /// the contents they were compared against. Errors mean unknown.
+    pub(crate) fn compare(&self, directory: &Path) -> io::Result<(Vec<PathBuf>, Self)> {
         // The worktree check runs beside the snapshot, since each waits on its own Git process.
         let (root, current) = std::thread::scope(|scope| {
             let root = scope.spawn(|| worktree(directory));
@@ -90,7 +91,12 @@ impl Baseline {
                 changed.push(PathBuf::from(path_bytes(&entry.path)?));
             }
         }
-        Ok(changed)
+        let latest = Self {
+            root: self.root.clone(),
+            commit: self.commit.clone(),
+            files: current,
+        };
+        Ok((changed, latest))
     }
 }
 
@@ -466,7 +472,7 @@ mod tests {
 
         // Then the comparison is known and empty
         assert_eq!(
-            baseline.changed_paths(&root).expect("compare"),
+            baseline.compare(&root).expect("compare").0,
             Vec::<PathBuf>::new()
         );
 
@@ -475,7 +481,7 @@ mod tests {
 
         // Then the submodule path is reported
         assert_eq!(
-            baseline.changed_paths(&root).expect("compare"),
+            baseline.compare(&root).expect("compare").0,
             vec![PathBuf::from("sub")]
         );
     }
@@ -498,7 +504,7 @@ mod tests {
 
         // Then the recorded hash is trusted without reading the file
         assert_eq!(
-            baseline.changed_paths(root).expect("compare"),
+            baseline.compare(root).expect("compare").0,
             Vec::<PathBuf>::new()
         );
 
@@ -507,7 +513,7 @@ mod tests {
 
         // Then the file is rehashed and reported
         assert_eq!(
-            baseline.changed_paths(root).expect("compare"),
+            baseline.compare(root).expect("compare").0,
             vec![PathBuf::from("large")]
         );
     }

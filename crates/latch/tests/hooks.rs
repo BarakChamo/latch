@@ -2302,3 +2302,61 @@ fn agent_hint_in_report_mode_points_to_next_prompt_results_and_joins_a_pending_r
     config(false);
     assert_eq!(codex("UserPromptSubmit", "new", "1"), json!({}));
 }
+
+#[test]
+fn a_repeated_stop_checks_only_what_changed_since_the_last_one() {
+    let runs = |project: &Project| {
+        fs::read_to_string(project.root.path().join("ignored"))
+            .unwrap_or_default()
+            .lines()
+            .count()
+    };
+    for (adapter, turn) in [("codex", Some("1")), ("claude-code", None)] {
+        let project = Project::new();
+        project.write(
+            "latch.json",
+            r#"{"commands":[["sh","-c","echo ran >> ignored; exit 7"]]}"#,
+        );
+        project.init();
+        let hook = |event| project.hook_request(adapter, event, turn, false);
+        hook("UserPromptSubmit");
+        project.write("tracked", "edited");
+        assert!(hook("Stop")["systemMessage"].is_string());
+
+        // When the agent stops again without a prompt or a change, nothing runs again.
+        assert_eq!(hook("Stop"), json!({}));
+        assert_eq!(runs(&project), 1);
+
+        // When something changed in between, the checks run.
+        project.write("tracked", "edited again");
+        assert!(hook("Stop")["systemMessage"].is_string());
+        assert_eq!(hook("Stop"), json!({}));
+        assert_eq!(runs(&project), 2);
+
+        // The quiet Stop does not consume the failure waiting for the next prompt.
+        let context = hook("UserPromptSubmit")["hookSpecificOutput"]["additionalContext"].clone();
+        assert!(context.as_str().unwrap().contains("exit status: 7"));
+    }
+}
+
+#[test]
+fn a_file_changed_while_checks_run_is_checked_at_the_next_stop() {
+    // Given a check during which a file changes once
+    let project = Project::new();
+    project.write(
+        "latch.json",
+        r#"{"commands":[["sh","-c","echo ran >> ignored; echo late > tracked"]]}"#,
+    );
+    project.init();
+    let runs = || fs::read_to_string(project.root.path().join("ignored")).unwrap();
+
+    // When no prompt recorded a baseline, the first Stop still runs and records one.
+    project.claude_code_hook("Stop", false);
+    assert_eq!(runs(), "ran\n");
+
+    // Then the late change is checked once, and an unchanged Stop after it is quiet.
+    project.claude_code_hook("Stop", false);
+    assert_eq!(runs(), "ran\nran\n");
+    project.claude_code_hook("Stop", false);
+    assert_eq!(runs(), "ran\nran\n");
+}
