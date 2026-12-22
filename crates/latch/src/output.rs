@@ -335,7 +335,8 @@ fn legacy_positions(bytes: &[u8]) -> Option<(Range<usize>, usize)> {
     (split <= bytes.len()).then_some((LEGACY_HEADER_BYTES..split, split))
 }
 
-/// Replays raw streams or a bounded literal search within a single saved command.
+/// Replays raw streams or a bounded literal search within a single saved command. The log may
+/// belong to `project` or to a folder around it, since an agent can move into a subfolder.
 pub(crate) fn replay(
     project: &Path,
     reference: &str,
@@ -370,17 +371,22 @@ pub(crate) fn replay(
             ));
         }
     }
-    let directory = project_cache(project)?;
-    if reference.is_absolute() && reference != directory.join(filename) {
-        return Err(output_not_found());
-    }
-    let record = read_record(&directory, id).map_err(|error| {
-        if error.kind() == io::ErrorKind::NotFound {
-            output_not_found()
-        } else {
-            error
+    let mut found = None;
+    for around in project.canonicalize()?.ancestors() {
+        let directory = project_cache(around)?;
+        if reference.is_absolute() && reference != directory.join(filename) {
+            continue;
         }
-    })?;
+        match read_record(&directory, id) {
+            Ok(record) => {
+                found = Some(record);
+                break;
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let record = found.ok_or_else(output_not_found)?;
     let (original_stdout, original_stderr) = record.streams();
     if let Some(query) = query {
         write_matches(

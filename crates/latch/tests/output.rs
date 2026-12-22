@@ -495,3 +495,31 @@ fn compact_output_keeps_bun_failures_and_asks_tools_for_agent_output() {
     let output = run(None).args(["run", "turn_end"]).output().unwrap();
     assert!(String::from_utf8_lossy(&output.stderr).contains("AGENT=\n"));
 }
+
+#[test]
+fn saved_output_opens_from_a_folder_inside_the_project() {
+    let workspace = tempfile::tempdir().unwrap();
+    let project = workspace.path().join("project");
+    let state = workspace.path().join("state");
+    // Given a nested package with its own config, where an agent may have moved
+    let package = project.join("packages/api");
+    fs::create_dir_all(&package).unwrap();
+    fs::write(package.join("latch.json"), r#"{"commands":[]}"#).unwrap();
+    let verbose = json!([["sh", "-c", "echo clue; yes 'verbose' | head -500; exit 7"]]);
+    let report = report(&project, &state, "compact", verbose);
+    let path = report
+        .lines()
+        .find_map(|line| line.strip_prefix("Saved log: "))
+        .unwrap();
+
+    // When the agent looks up the log by path or by ID from there, it opens.
+    for reference in [path, saved_id(&report)] {
+        let found = retrieve(&package, &state, &[reference, "--grep", "clue"]);
+        assert!(found.status.success(), "{found:?}");
+        assert_eq!(found.stdout, b"clue\n");
+    }
+
+    // A folder outside the project still cannot open it.
+    let outside = retrieve(workspace.path(), &state, &[path]);
+    assert!(String::from_utf8_lossy(&outside.stderr).contains("not found"));
+}

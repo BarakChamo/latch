@@ -250,13 +250,13 @@ to confirm your install.
 | `latch run after_edit` | Run edit checks immediately. |
 | `latch run turn_end` | Run turn-end checks immediately. |
 | `latch explain after_edit` or `latch explain turn_end` | Show the commands, settings, and filters Latch resolved. |
-| `latch output <log-or-id> [--grep <text>]` | Replay or search a saved failure from the same project. |
+| `latch output <log-or-id> [--grep <text>]` | Replay or search a saved failure from its project or a folder inside it. |
 | `latch config init` | Create a starter `latch.json` in the current directory. |
 | `latch --help` | List the available commands. |
 
 Manual runs bypass the Git change gate and file filters. Successful runs exit `0`, check or configuration failures exit `1`, and invalid CLI arguments exit `2`.
 
-Hooks and plugin tools can shorten failure output. Set `failure_output` to `excerpt` (default), `compact` (diagnostic lines), `tail` (last lines of each stream), or `rtk` (uses an independently installed [RTK](https://github.com/rtk-ai/rtk)). If the report includes a `Saved log` path, open the file directly or use `latch output` from the same project.
+Hooks and plugin tools can shorten failure output. Set `failure_output` to `excerpt` (default), `compact` (diagnostic lines), `tail` (last lines of each stream), or `rtk` (uses an independently installed [RTK](https://github.com/rtk-ai/rtk)). If the report includes a `Saved log` path, open the file directly or use `latch output` from that project or a folder inside it.
 
 Where the plugin exposes Latch tools, ask your agent to call `run_turn_end` to run checks now or `search_output` with the saved log path and a literal query to recover omitted lines.
 
