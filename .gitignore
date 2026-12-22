@@ -6,3 +6,6 @@
 /examples/python/.venv/
 __pycache__/
 .ruff_cache/
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/
