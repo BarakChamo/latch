@@ -851,3 +851,67 @@ fn a_package_uses_the_manager_of_the_workspace_around_it() {
     fs::write(package.join("package-lock.json"), "{}").unwrap();
     assert_eq!(manager(), "npm");
 }
+
+#[cfg(unix)]
+#[test]
+fn parallel_commands_overlap_and_report_in_config_order() {
+    // Each command finishes only once the other has started. The second finishes first.
+    let config = serde_json::json!({"hooks": {"turn_end": {
+        "parallel": true,
+        "timeout": 5,
+        "commands": [
+            ["sh", "-c", "touch a; until [ -e done ]; do sleep 0.01; done; echo first; exit 3"],
+            ["sh", "-c", "until [ -e a ]; do sleep 0.01; done; touch done; echo second; exit 4"],
+        ]
+    }}});
+    let output = run_latch(Some(&config.to_string()));
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.stdout, b"first\nsecond\n");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let [first, second] = [
+        "command 1 (\"sh\") failed: exit status: 3",
+        "command 2 (\"sh\") failed: exit status: 4",
+    ]
+    .map(|line| stderr.find(line).unwrap_or_else(|| panic!("{stderr}")));
+    assert!(first < second, "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn stopping_latch_stops_every_parallel_command() {
+    let project = tempfile::tempdir().unwrap();
+    let config = serde_json::json!({"defaults": {"parallel": true}, "hooks": {"turn_end": {"commands": [
+        ["sh", "-c", "echo $$ > one.tmp; mv one.tmp one; sleep 30"],
+        ["sh", "-c", "echo $$ > two.tmp; mv two.tmp two; sleep 30"],
+    ]}}});
+    fs::write(project.path().join("latch.json"), config.to_string()).unwrap();
+    let mut latch = Command::new(env!("CARGO_BIN_EXE_latch"))
+        .current_dir(project.path())
+        .spawn()
+        .unwrap();
+    let within = |what: &str, ready: &dyn Fn() -> bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !ready() {
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    let files = ["one", "two"].map(|name| project.path().join(name));
+    within("both commands start", &|| {
+        files.iter().all(|file| file.exists())
+    });
+    let signal = |arguments: &[&str]| {
+        Command::new("kill")
+            .args(arguments)
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    assert!(signal(&["-TERM", &latch.id().to_string()]));
+    assert!(!latch.wait().unwrap().success());
+    for file in files {
+        let pid = fs::read_to_string(file).unwrap();
+        within("the command stops", &|| !signal(&["-0", pid.trim()]));
+    }
+}

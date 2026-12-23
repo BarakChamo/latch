@@ -226,6 +226,7 @@ struct EntryConfig {
     tail_lines: Option<TailLines>,
     rtk_filter: Option<RtkFilter>,
     timeout: Option<Timeout>,
+    parallel: Option<bool>,
 }
 
 #[derive(Default, Deserialize)]
@@ -238,6 +239,7 @@ struct Settings {
     tail_lines: Option<TailLines>,
     rtk_filter: Option<RtkFilter>,
     timeout: Option<Timeout>,
+    parallel: Option<bool>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -374,6 +376,8 @@ pub(crate) struct HookEntry {
     pub(crate) rtk_filter: RtkFilter,
     /// `None` leaves the limit to whoever runs the command.
     pub(crate) timeout: Option<Timeout>,
+    /// Whether the commands start together instead of in order.
+    pub(crate) parallel: bool,
     pub(crate) filters: PathFilters,
     pub(crate) commands: Vec<Vec<String>>,
     /// The nested config directory, relative to the project root, that the commands run in.
@@ -810,6 +814,7 @@ fn resolve(
             .or_else(|| defaults.rtk_filter.clone())
             .unwrap_or_default(),
         timeout: hook.timeout.or(defaults.timeout),
+        parallel: hook.parallel.or(defaults.parallel).unwrap_or_default(),
         filters,
         commands,
         directory: None,

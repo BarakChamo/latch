@@ -296,6 +296,7 @@ fn explain_entry(selected: HookName, entry: HookEntry) -> Map<String, Value> {
         ("tail_lines".into(), json!(entry.tail_lines)),
         ("rtk_filter".into(), json!(entry.rtk_filter)),
         ("timeout".into(), json!(entry.timeout.unwrap_or_default())),
+        ("parallel".into(), json!(entry.parallel)),
         ("commands".into(), json!(entry.commands)),
         ("paths".into(), json!(entry.filters.paths)),
         ("extensions".into(), json!(entry.filters.extensions)),
