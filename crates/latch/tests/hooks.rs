@@ -2398,3 +2398,104 @@ fn a_file_changed_while_checks_run_is_checked_at_the_next_stop() {
     project.claude_code_hook("Stop", false);
     assert_eq!(runs(), "ran\nran\n");
 }
+
+/// Runs one Claude Code turn around `change` and returns the arguments of the check that ran.
+fn changed_file_arguments(project: &Project, change: impl FnOnce()) -> Option<Vec<String>> {
+    let log = project.harness_home.path().join("arguments");
+    let _ = fs::remove_file(&log);
+    project.claude_code_hook("UserPromptSubmit", false);
+    change();
+    assert_eq!(project.claude_code_hook("Stop", false), json!({}));
+    let log = fs::read_to_string(log).ok()?;
+    Some(log.lines().map(String::from).collect())
+}
+
+fn log_changed_files(project: &Project, filters: Value) {
+    let log = project.harness_home.path().join("arguments");
+    let mut entry = filters;
+    entry["commands"] = json!([[
+        "sh",
+        "-c",
+        format!("printf '%s\\n' \"$@\" > '{}'", log.display()),
+        "sh",
+        "{changed_files}"
+    ]]);
+    project.write(
+        "latch.json",
+        &json!({"hooks": {"turn_end": entry}}).to_string(),
+    );
+}
+
+#[test]
+fn a_command_receives_only_the_changed_files_that_match_its_filters() {
+    let project = Project::new();
+    log_changed_files(&project, json!({"extensions": ["ts"]}));
+    for file in ["kept.ts", "gone.ts"] {
+        project.write(file, "committed");
+    }
+    project.init();
+    let changed = changed_file_arguments(&project, || {
+        project.write("two words.ts", "new");
+        project.write("--fix.ts", "a name that looks like an option");
+        project.write("notes.md", "not matched");
+        fs::remove_file(project.root.path().join("gone.ts")).unwrap();
+    });
+    assert_eq!(
+        changed.unwrap(),
+        ["./--fix.ts", "two words.ts"],
+        "unchanged, deleted, and unmatched files are left out"
+    );
+    // Nothing is left to check when every matching file was deleted.
+    let deleted = changed_file_arguments(&project, || {
+        fs::remove_file(project.root.path().join("kept.ts")).unwrap();
+    });
+    assert_eq!(deleted, None);
+}
+
+#[test]
+fn an_unfiltered_changed_files_command_is_skipped_when_nothing_changed() {
+    let project = Project::new();
+    log_changed_files(&project, json!({"when": "always"}));
+    project.init();
+    assert_eq!(changed_file_arguments(&project, || {}), None);
+}
+
+#[test]
+fn unknown_or_very_long_changes_check_the_whole_directory() {
+    let project = Project::new();
+    log_changed_files(&project, json!({}));
+    // Outside Git there is no comparison.
+    assert_eq!(changed_file_arguments(&project, || {}).unwrap(), ["."]);
+    project.init();
+    let many = changed_file_arguments(&project, || {
+        for number in 0..200 {
+            project.write(&format!("{number}-{}", "long".repeat(40)), "new");
+        }
+    });
+    assert_eq!(many.unwrap(), ["."]);
+}
+
+#[test]
+fn changed_files_are_relative_to_a_project_below_the_worktree_root() {
+    let project = Project::new();
+    let app = project.root.path().join("app");
+    fs::create_dir_all(app.join("src")).unwrap();
+    log_changed_files(&project, json!({}));
+    fs::rename(
+        project.root.path().join("latch.json"),
+        app.join("latch.json"),
+    )
+    .unwrap();
+    project.init();
+    let hook = |event: &str| {
+        let payload = json!({"hook_event_name": event, "session_id": "session", "cwd": app,
+            "stop_hook_active": false});
+        assert_eq!(project.send_hook("claude-code", None, payload), json!({}));
+    };
+    hook("UserPromptSubmit");
+    fs::write(app.join("src/main"), "new").unwrap();
+    project.write("outside", "new");
+    hook("Stop");
+    let log = fs::read_to_string(project.harness_home.path().join("arguments")).unwrap();
+    assert_eq!(log, "src/main\n");
+}

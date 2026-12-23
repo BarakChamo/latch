@@ -27,7 +27,7 @@ test("accepts discovery defaults, legacy commands, and ordered filtered hooks", 
       hooks: {
         turn_end: { commands: [], on_failure: "stop", rtk_filter: "cargo-test" },
         after_edit: [
-          { commands: [["npm", "test"]], paths: ["src/**"], extensions: [".TS"], on_success: "silent" },
+          { commands: [["npx", "eslint", "{changed_files}"]], paths: ["src/**"], extensions: [".TS"], on_success: "silent" },
           { commands: [["npx", "prettier", "--check", "."]], failure_output: "tail", tail_lines: 100, timeout: 300, parallel: true },
         ],
       },

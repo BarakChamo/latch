@@ -120,7 +120,7 @@ its first failure.
 ## Hook fields
 
 <TypeTable type={{
-  commands: { type: 'string | string[][]', required: true, description: 'One command as a string, or a list of commands as nested argument arrays.' },
+  commands: { type: 'string | string[][]', required: true, description: 'One command as a string, or a list of commands as nested argument arrays. Since v0.4.0, the argument {changed_files} becomes the matching changed files.' },
   when: { type: '"workspace_changed" | "always"', default: 'workspace_changed', description: 'The default compares against a Git baseline and runs when a comparison is unavailable. Always skips the change gate unless a file filter is set.' },
   on_success: { type: '"silent" | "output"', default: 'silent', description: 'Output includes stdout and stderr from successful commands.' },
   on_failure: { type: '"collect" | "stop"', default: 'collect', description: 'Collect finishes the command list and reports every failure. Stop ends the current list after its first failure. Later matching hook objects still run.' },
@@ -164,6 +164,34 @@ Set an event to `[]` to disable it, including discovery. Set `hooks` to
 
 Use `latch explain after_edit` or `latch explain turn_end` to see which
 commands and settings Latch resolved.
+
+## Check only the changed files
+
+With Latch v0.4.0 or later, put `{changed_files}` where a command takes its
+files. Per-file tools such as linters then skip the rest of the project.
+
+```json title="latch.json"
+{
+  "hooks": {
+    "after_edit": {
+      "extensions": ["js", "ts", "tsx"],
+      "commands": [["npx", "eslint", "{changed_files}"]]
+    }
+  }
+}
+```
+
+| Situation | What the command receives |
+| --- | --- |
+| Files changed | Each matching file as its own argument, relative to the folder the command runs in. Deleted files and files outside that folder are left out. |
+| No matching file is left | The command is skipped. |
+| Changes are unknown | `.`, the whole folder. This covers `latch run`, the `run_turn_end` tool, projects outside Git, and lists over 24 KiB. |
+
+Use it with tools that accept both files and a folder, such as ESLint, Biome,
+Prettier, and Ruff. Keep type checkers and tests on the whole project, because
+a change in one file can break another. `{changed_files}` must be a whole
+argument, and a hook object that uses it runs only when a file changed, even
+with `"when": "always"`.
 
 ## Run checks in parallel
 

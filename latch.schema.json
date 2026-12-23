@@ -49,7 +49,7 @@
   },
   "$defs": {
     "commands": {
-      "description": "One command as a string, or an array of argument arrays in execution order.",
+      "description": "One command as a string, or an array of argument arrays in execution order. The argument {changed_files} becomes the matching changed files.",
       "examples": ["bun run lint", [["make", "lint"], ["make", "test"]]],
       "oneOf": [
         {

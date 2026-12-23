@@ -915,3 +915,31 @@ fn stopping_latch_stops_every_parallel_command() {
         within("the command stops", &|| !signal(&["-0", pid.trim()]));
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_direct_run_checks_the_whole_directory_in_place_of_changed_files() {
+    let output = run_latch(Some(
+        r#"{"defaults":{"on_success":"output"},"commands":[["echo","lint","{changed_files}"]]}"#,
+    ));
+    assert_eq!(output.stdout, b"lint .\n", "{output:?}");
+}
+
+#[test]
+fn changed_files_must_be_a_whole_argument() {
+    for command in [
+        serde_json::json!(["lint", "--files={changed_files}"]),
+        serde_json::json!(["{changed_files}"]),
+    ] {
+        let config = serde_json::json!({"hooks": {"turn_end": {"commands": [command]}}});
+        let output = run_latch(Some(&config.to_string()));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            stderr.contains(
+                "command 1 for turn_end in latch.json must use {changed_files} as a whole argument"
+            ),
+            "{stderr}"
+        );
+    }
+}

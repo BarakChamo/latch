@@ -603,3 +603,22 @@ fn moving_into_a_package_keeps_the_project_the_prompt_started_in() {
     repo.write("packages/web/src/main.rs", "edited");
     assert_eq!(from_api("Stop").0, ["root", "web@packages/web"]);
 }
+
+#[test]
+fn nested_commands_receive_changed_files_relative_to_their_folder() {
+    let repo = Monorepo::new(&["packages/*"]);
+    let command = json!([
+        "sh",
+        "-c",
+        format!("echo \"$*@$(pwd -P)\" >> '{}'", repo.log.display()),
+        "sh",
+        "{changed_files}"
+    ]);
+    repo.write(
+        "packages/api/latch.json",
+        &json!({"hooks": {"turn_end": {"commands": [command]}}}).to_string(),
+    );
+    let repo = repo.commit();
+    let (ran, _) = repo.turn(|| repo.write("packages/api/src/main.rs", "changed"));
+    assert_eq!(ran, ["root", "src/main.rs@packages/api"]);
+}

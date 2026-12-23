@@ -1,7 +1,7 @@
 //! Runs configured commands in order or together and preserves their individual outcomes.
 
 use crate::config::{
-    FailureOutput, HookEntry, OnFailure, OnSuccess, RtkFilter, TailLines, Timeout,
+    CHANGED_FILES, FailureOutput, HookEntry, OnFailure, OnSuccess, RtkFilter, TailLines, Timeout,
 };
 use crate::output::{self, PREVIEW_BYTES};
 use crate::rtk;
@@ -467,6 +467,14 @@ fn run_command(
     let (program, arguments) = command
         .split_first()
         .expect("validated commands have an executable");
+    // Still unreplaced here means the changed files are unknown, so check everything.
+    let arguments: Vec<_> = arguments
+        .iter()
+        .map(|argument| match argument == CHANGED_FILES {
+            true => ".",
+            false => argument.as_str(),
+        })
+        .collect();
     let nested = entry
         .directory
         .as_ref()
@@ -475,7 +483,7 @@ fn run_command(
     let result = limits.next(entry.timeout).and_then(|limit| {
         let (limit, text) = limit.unzip();
         let (output, timed_out) =
-            execute(directory, program, arguments, limit, reader, limits.stop)?;
+            execute(directory, program, &arguments, limit, reader, limits.stop)?;
         Ok((output, text.filter(|_| timed_out)))
     });
     let (outcome, timed_out) = match result {
@@ -499,7 +507,7 @@ fn run_command(
 fn execute(
     directory: &Path,
     program: &str,
-    arguments: &[String],
+    arguments: &[&str],
     limit: Option<Duration>,
     reader: Reader,
     stop: &AtomicBool,
@@ -642,7 +650,7 @@ mod tests {
         let (output, timed_out) = execute(
             directory.path(),
             "sh",
-            &["-c".into(), script.into()],
+            &["-c", script],
             Some(Duration::from_secs(1)),
             Reader::Hook,
             &AtomicBool::new(false),
@@ -692,7 +700,7 @@ mod tests {
         let (output, timed_out) = execute(
             directory.path(),
             "sh",
-            &["-c".into(), "echo out; echo err >&2; exit 3".into()],
+            &["-c", "echo out; echo err >&2; exit 3"],
             Some(Duration::from_secs(100)),
             Reader::Hook,
             &AtomicBool::new(false),
