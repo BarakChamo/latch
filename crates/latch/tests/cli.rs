@@ -1054,13 +1054,19 @@ fn a_timed_run_shows_how_long_each_check_takes_and_warns_about_slow_ones() {
     };
     let (passed, printed) = run(r#"{"commands":[["sleep","1.1"],["true"]]}"#);
     assert!(passed);
-    assert!(printed.contains("1.1 s  passed  sleep 1.1"), "{printed}");
-    assert!(printed.contains("0.0 s  passed  true"), "{printed}");
+    // A busy machine adds to the time, so only its lower bound is certain.
+    let seconds = |command: &str| -> f64 {
+        let line = printed.lines().find(|line| line.ends_with(command));
+        let (time, _) = line.unwrap().split_once(" s  passed  ").unwrap();
+        time.trim().parse().unwrap()
+    };
+    assert!(seconds("sleep 1.1") >= 1.1, "{printed}");
+    assert!(seconds("true") < seconds("sleep 1.1"), "{printed}");
     assert!(!printed.contains("slow"), "{printed}");
 
     let (passed, printed) = run(r#"{"defaults":{"timeout":1},"commands":[["false"]]}"#);
     assert!(!passed);
-    assert!(printed.contains("0.0 s  failed  false"), "{printed}");
+    assert!(printed.contains(" s  failed  false"), "{printed}");
 }
 
 #[test]

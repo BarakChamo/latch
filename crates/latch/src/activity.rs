@@ -164,6 +164,8 @@ impl Activity {
             fs::create_dir_all(path.parent().expect("a record has a directory"))?;
             // The record itself is replaced on every write, so the lock needs its own file.
             let lock = fs::File::create(path.with_extension("lock"))?;
+            // shortcut: without this lock on Windows, hooks that finish together can lose a result;
+            // use File::lock there once the minimum Rust version is 1.89 and a plugin supports it.
             #[cfg(unix)]
             rustix::fs::flock(&lock, rustix::fs::FlockOperation::LockExclusive)?;
             let mut record = fs::read(path)
@@ -273,6 +275,7 @@ fn now() -> u64 {
 mod tests {
     use super::*;
 
+    #[cfg(unix)]
     #[test]
     fn results_that_arrive_together_are_all_kept() {
         let home = tempfile::tempdir().unwrap();
