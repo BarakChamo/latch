@@ -1,16 +1,58 @@
 # Releasing Latch
 
-Keep the version in `crates/latch/Cargo.toml`, the root and distribution npm
-manifests, and the harness plugin manifests aligned. Update `Cargo.lock` and
-`package-lock.json` when the version changes. Then run
-`npm run package:release -- cloud` to regenerate the docs site's cloud hook
-downloads from the templates in `crates/latch/src/install/cloud/`. The
-packager verifies the versions and those downloads before creating artifacts.
+A version tag on a release pull request builds, tests, and publishes it, then
+merges it. The [Package release](https://github.com/BarakChamo/latch/actions/workflows/package-release.yml)
+workflow does the work.
+
+## Release a version
+
+1. On a branch from `main`, run `npm run bump -- <version>` and commit the result.
+   It updates the crate, lockfiles, manifests, plugin launchers, install links,
+   and the docs site's cloud hook downloads.
+2. Run `npm run check`, build the docs, and [verify real harness sessions](#verify-a-real-harness-session).
+3. Open a pull request to `main`. **Its description becomes the release notes**,
+   so write it for people who use Latch.
+4. Tag the pull request's latest commit and push the tag. This publishes the release.
+
+```sh
+git tag -a v0.3.0 -m "Latch v0.3.0"
+git push origin v0.3.0
+```
+
+The workflow then does this in order.
+
+| Step | Stops the release when |
+| --- | --- |
+| Finds the pull request and waits for its checks | There is no matching pull request, it conflicts, its checks fail, or it changes `.github/workflows/`. GitHub does not let a workflow merge those, so merge them separately first. |
+| Builds and tests all five platforms | A test or a checksum fails, or an asset is missing. |
+| Publishes the GitHub release | |
+| Publishes both npm packages | npm rejects the [trusted publisher](#npm-trusted-publishing). |
+| Merges the pull request | The branch moved after the tag. |
+| Publishes the docs and runs the [plugin smoke test](https://github.com/BarakChamo/latch/actions/workflows/plugin-release-smoke.yml) | |
+
+The merge comes last because plugins installed from `main` download the version
+that `main` names. If a step fails, fix the cause and choose **Re-run failed
+jobs**. Finished steps are skipped. Check the smoke test afterwards, since it
+runs separately.
+
+### npm trusted publishing
+
+npm accepts the packages from this workflow without a token or a two-factor
+prompt once each package names it as a trusted publisher. Set this up once
+with npm 11.15 or later. npm asks you to confirm in the browser.
+
+```sh
+npm trust github latch-hooks --file package-release.yml --repo BarakChamo/latch --allow-publish
+npm trust github @barakchamo/latch-agent-plugins --file package-release.yml --repo BarakChamo/latch --allow-publish
+```
+
+Do this shortly before a release. npm drops a new trusted publisher that is not
+used within two days.
 
 ## Build the artifacts
 
-Run the **Package release** workflow or push a matching `v<version>` tag.
-The workflow runs Cargo tests and prepares archives and npm tarballs for
+Run the **Package release** workflow on a branch to build without publishing.
+It runs Cargo tests and prepares archives and npm tarballs for
 macOS and Linux on ARM64 and x64, and Windows on x64. Linux builds use glibc.
 Before upload, each platform job installs both npm tarballs into a temporary
 prefix and checks version output, a passing check, and a failed check. It also
@@ -32,43 +74,17 @@ SHA-256 checksum accompanies the archive. On macOS and Linux, the archive also c
 each plugin. The release smoke test verifies hooks and MCP startup with
 the standalone CLI absent from `PATH`.
 
-## Cut a GitHub release
-
-Run `npm run check` and build the docs before tagging the source. Build and
-smoke-test the release assets from that commit. If hosted runners are
-unavailable, use native or emulated runners locally and list the tested
-platforms in the release notes.
-
-Create a GitHub release on the matching `v<version>` tag. Attach the tested
-archives, npm tarballs, platform checksums, and the
-`<os>.<arch>.gemini-extension.tar.gz` files. Keep the release as a
-draft until the assets are in place. The quickstart links
-to the latest release. Access to a release follows the repository’s
-visibility.
-
-## Publish the plugin marketplace
+## Check the plugin marketplace
 
 The default branch contains the GitHub marketplace catalogs and the
-self-contained launchers for Codex, Claude Code, and Copilot CLI. After
-bumping the version in the manifests, regenerate the launchers with:
-
-```sh
-node distribution/package-marketplace.mjs --refresh-launchers
-npm run test:plugin-installer
-```
-
-Publish the matching GitHub release before pushing a version update to
-`main`. The launchers download and verify the corresponding binary. Verify
+self-contained launchers for Codex, Claude Code, and Copilot CLI. The
+launchers download and verify the matching binary. After a release, verify
 the default-branch commands in clean profiles with no Latch on `PATH`.
 
 ```sh
 npm run test:live -- dist/latch-0.3.0-aarch64-apple-darwin.tar.gz --marketplace
 npm run test:extensions -- dist/latch-0.3.0-aarch64-apple-darwin.tar.gz --marketplace
 ```
-
-Run the [published plugin smoke workflow](https://github.com/BarakChamo/latch/actions/workflows/plugin-release-smoke.yml)
-after publishing the release and pushing `main`. It installs Gemini and
-Antigravity from their public URLs in clean profiles.
 
 ## Verify a real harness session
 
@@ -123,27 +139,22 @@ Run it with the v1 CLI (1.18.31 or 1.19.6) and again with the v2 CLI
 (2.3.2) to verify both plugin APIs. Pass `opencode` after the archive to
 run just that harness.
 
-## Publish to the npm registry
+## The npm packages
 
-The public CLI package is `latch-hooks`. Gather the five platform tarballs
-and their checksums from the same GitHub release. The packager verifies
-the checksums and includes all five binaries in one npm package.
+The public CLI package is `latch-hooks`. Its packager takes the five platform
+tarballs of one release, verifies their checksums, and includes all five
+binaries. To build it by hand, download the release assets into `dist` and run:
 
 ```sh
 npm run package:npm-cli -- dist
-npm publish dist/latch-hooks-0.3.0.tgz
 ```
 
-Verify the published package with `npm install -g latch-hooks` and
-`latch --version`. A first publish can take several minutes before the
-registry serves the version and its tarball through the install command.
-The scoped platform artifacts are used by GitHub Releases and plugin launchers.
+`@barakchamo/latch-agent-plugins` is the Pi and OpenCode package. Its
+`pi-package` keyword makes it discoverable in the
+[Pi package gallery](https://pi.dev/packages).
 
-The npm build also emits `barakchamo-latch-agent-plugins-0.3.0.tgz`, a
-separate Pi and OpenCode package. Publishing it to npm with public access
-makes its `pi-package` keyword discoverable in the
-[Pi package gallery](https://pi.dev/packages). Publish the corresponding
-GitHub release assets first so the plugin launcher can download the CLI.
+A publish can take several minutes to reach `npm install`. GitHub Releases and
+the plugin launchers use the scoped platform tarballs, which are not on npm.
 
 ## Distribute the plugins
 

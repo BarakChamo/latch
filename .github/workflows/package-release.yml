@@ -8,7 +8,61 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: package-release-${{ github.ref }}
+
 jobs:
+  # A version tag on a release pull request publishes it. Other runs only build.
+  preflight:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    outputs:
+      commit: ${{ steps.pull-request.outputs.commit }}
+      number: ${{ steps.pull-request.outputs.number }}
+    steps:
+      - name: Find the release pull request
+        id: pull-request
+        run: |
+          commit=$(gh api "repos/$GH_REPO/commits/$GITHUB_REF_NAME" --jq .sha)
+          export commit
+          number=$(gh pr list --base main --state all --limit 100 \
+            --json number,headRefOid,isCrossRepository,isDraft,state \
+            --jq 'map(select(.headRefOid == env.commit and (.isCrossRepository or .isDraft or .state == "CLOSED" | not)))[0].number // empty')
+          if [ -z "$number" ]; then
+            echo "::error::Open a pull request to main whose latest commit is $GITHUB_REF_NAME ($commit)."
+            exit 1
+          fi
+          if [ "$(gh pr view "$number" --json mergeable --jq .mergeable)" = CONFLICTING ]; then
+            echo "::error::Pull request $number conflicts with main."
+            exit 1
+          fi
+          # GitHub does not let a workflow merge changes to workflows.
+          files=$(gh api --paginate "repos/$GH_REPO/pulls/$number/files" --jq '.[].filename')
+          if grep '^\.github/workflows/' <<< "$files"; then
+            echo "::error::Merge these workflow changes in their own pull request first."
+            exit 1
+          fi
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+      - name: Wait for the pull request checks
+        env:
+          commit: ${{ steps.pull-request.outputs.commit }}
+        run: |
+          run=$(gh run list --workflow check.yml --commit "$commit" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+          if [ -z "$run" ]; then
+            echo "::error::The Check workflow has not run on $commit."
+            exit 1
+          fi
+          gh run watch "$run" --exit-status --interval 15
+
   platform:
     strategy:
       fail-fast: false
@@ -67,3 +121,74 @@ jobs:
           name: latch-npm
           path: dist/
           if-no-files-found: error
+
+  # Plugins on main download the version main names, so the merge comes last.
+  # Every step can run again after a failure.
+  publish:
+    needs: [preflight, platform, npm-wrapper]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      actions: write
+      contents: write
+      id-token: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      COMMIT: ${{ needs.preflight.outputs.commit }}
+      NUMBER: ${{ needs.preflight.outputs.number }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: latch-*
+          path: dist
+          merge-multiple: true
+      - name: Verify the assets and pack the npm CLI
+        run: |
+          (cd dist && sha256sum --check --strict ./*.sha256)
+          npm run package:npm-cli -- dist
+          files=(dist/*)
+          test "${#files[@]}" -eq 28
+      - name: Publish the GitHub release
+        run: |
+          state=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null || echo missing)
+          if [ "$state" = missing ]; then
+            gh pr view "$NUMBER" --json body --jq .body > notes.md
+            gh release create "$GITHUB_REF_NAME" dist/* --draft --verify-tag \
+              --title "Latch $GITHUB_REF_NAME" --notes-file notes.md
+          elif [ "$state" = true ]; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+          fi
+          if [ "$state" != false ]; then
+            gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+          fi
+      - name: Publish the npm packages
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          publish() {
+            if [ -n "$(npm view "$1@$version" version 2>/dev/null)" ]; then
+              echo "$1@$version is already published."
+            else
+              npm publish "./dist/$2-$version.tgz" --access public
+            fi
+          }
+          publish latch-hooks latch-hooks
+          publish @barakchamo/latch-agent-plugins barakchamo-latch-agent-plugins
+      - name: Merge the release pull request
+        run: |
+          if [ "$(gh pr view "$NUMBER" --json state --jq .state)" = OPEN ]; then
+            gh pr merge "$NUMBER" --merge --match-head-commit "$COMMIT"
+          fi
+      # A merge made by a workflow does not start other workflows.
+      - name: Publish the docs and test the published plugins
+        run: |
+          gh workflow run docs.yml --ref main
+          gh workflow run plugin-release-smoke.yml --ref main -f "version=${GITHUB_REF_NAME#v}"
