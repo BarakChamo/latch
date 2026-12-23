@@ -5,7 +5,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import type { Turn } from "../extension-hook.mjs";
 import { latchExecutable, runHook, runStopHook } from "../extension-hook.mjs";
 
-const edits = new Set(["edit", "write"]);
+const edits = new Set(["edit", "write", "bash"]);
 
 /** Registers the local Latch tools and handles native edits and foreground prompts. */
 export default function latch(pi: ExtensionAPI): void {

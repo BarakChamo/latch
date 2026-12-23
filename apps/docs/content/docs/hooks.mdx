@@ -13,7 +13,7 @@ changes and stays quiet when they pass.
 | Value | What happens after a failed check |
 | --- | --- |
 | `"report"` (default) | The turn ends normally. The harness decides where the report appears and when the agent sees it. |
-| `"continue_once"` | A supported harness gives the agent one automatic chance to act on the failure. You don’t send another message, and Latch does not automatically rerun the check. |
+| `"continue_once"` | A supported harness gives the agent one automatic chance to act on the failure. You don’t send another message. When the agent stops again, Latch reruns the check once and reports the result. |
 
 [When checks run](#when-checks-run) · [Default delivery by harness](#where-reports-appear) · [Enable automatic continuation](#act-on-a-turn-end-failure)
 
@@ -21,7 +21,7 @@ changes and stays quiet when they pass.
 
 | Event | Trigger | Default comparison |
 | --- | --- | --- |
-| `after_edit` | A native edit tool finishes. | Immediately before and after that edit. |
+| `after_edit` | A native edit tool finishes. From v0.2.0 in Claude Code, Codex, Copilot CLI, OpenCode, Pi, and Antigravity, also a shell command that changed the workspace. | Immediately before and after that edit or command. |
 | `turn_end` | The agent finishes a turn. | The start and end of the turn, including changes made through shell commands. |
 
 Commands come from [package scripts](/docs/project-scripts),
@@ -30,6 +30,7 @@ Commands come from [package scripts](/docs/project-scripts),
 ### How Latch detects changes
 
 - **Already-dirty files.** A file triggers a check only if it changes during the event. When Latch can’t compare Git-visible changes reliably, it runs the commands without change-based filters.
+- **Repeated stops.** In Claude Code, Codex, Copilot CLI, OpenCode, and Pi, a second stop without a new prompt only checks what changed since the last one.
 - **File filters.** Use [path or extension filters](/docs/configuration#examples) to run checks only for matching changes. Paths are relative to the Git worktree root.
 - **Git worktrees.** Each linked worktree has its own baseline, even inside the main checkout. Changes in an untracked nested checkout stay outside the parent’s check. Start your harness in the directory where the checks should run.
 

@@ -1,0 +1,26 @@
+{
+  "defaults": {
+    "on_success": "output"
+  },
+  "hooks": {
+    "turn_end": {
+      "paths": [
+        "src/**"
+      ],
+      "commands": [
+        [
+          "echo",
+          "api whitespace check"
+        ],
+        [
+          "git",
+          "diff",
+          "--check",
+          "HEAD",
+          "--",
+          "src"
+        ]
+      ]
+    }
+  }
+}

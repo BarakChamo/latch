@@ -18,6 +18,10 @@ export function latchExecutable(entryUrl) {
   return process.platform !== "win32" && existsSync(launcher) ? launcher : "latch";
 }
 
+// Above each check's 100-second default deadline, so Latch normally reports first.
+// SIGTERM lets Latch stop the running check before it exits.
+const HOOK_TIMEOUT_MS = 120_000;
+
 /** @typedef {{cwd: string, session_id: string, turn_id: string}} Turn */
 /** @typedef {{hook_event_name: "PreToolUse" | "PostToolUse", tool_name: string, tool_use_id: string} | {hook_event_name: "UserPromptSubmit" | "Interrupt"} | {hook_event_name: "Stop", stop_hook_active: false, extension_can_continue?: boolean}} HookEvent */
 
@@ -31,10 +35,12 @@ export function latchExecutable(entryUrl) {
  */
 export function runHook(executable, harness, event) {
   return new Promise((resolve) => {
-    const child = execFile(executable, ["hook", harness], { cwd: event.cwd }, (error, stdout, stderr) => {
+    const options = { cwd: event.cwd, timeout: HOOK_TIMEOUT_MS, killSignal: /** @type {const} */ ("SIGTERM") };
+    const child = execFile(executable, ["hook", harness], options, (error, stdout, stderr) => {
       if (stderr.trim()) console.error(stderr.trimEnd());
       else if (error) console.error(`Latch hook failed to run for ${harness}: ${error.message}`);
-      resolve(error ? "" : stdout);
+      if (error?.killed) resolve(`latch: checks timed out after ${HOOK_TIMEOUT_MS / 1000} s and were stopped.`);
+      else resolve(error ? "" : stdout);
     });
     // The process can exit before consuming stdin, for example when the binary cannot start.
     child.stdin?.on("error", (error) => {

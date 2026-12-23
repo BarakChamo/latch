@@ -179,7 +179,7 @@ Saved log: …/r-kgMl3D6EnjseUc7Nal1Wgf8Z.log
 
 ### 失敗に対処する機会をエージェントに与える
 
-Latch v0.1.3 以降では、`latch.json` のトップレベルに `"turn_end_feedback": "continue_once"` を設定できます。対応するエージェントにターン終了時の失敗報告が自動で届き、一度だけ応答する機会が与えられます。追加メッセージは不要で、Latch による自動再チェックもありません。Grok Build でこのオプションを使うには、Latch v0.1.4 以降が必要です。
+Latch v0.1.3 以降では、`latch.json` のトップレベルに `"turn_end_feedback": "continue_once"` を設定できます。対応するエージェントにターン終了時の失敗報告が自動で届き、一度だけ応答する機会が与えられます。追加メッセージは不要です。v0.2.0 以降では、エージェントが再び停止したときに Latch が一度だけ再チェックして結果を報告します。Grok Build でこのオプションを使うには、Latch v0.1.4 以降が必要です。
 
 [対応するエージェントと失敗報告の受け取り方](docs/usage.md#act-on-a-turn-end-failure)
 

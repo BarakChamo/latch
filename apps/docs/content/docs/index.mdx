@@ -70,7 +70,7 @@ and trigger a failure.
 
 ## Compatibility
 
-The default delivery of failures depends on the agent and event. For a supported agent, opt in to `"turn_end_feedback": "continue_once"` to give it one chance to respond to a failed turn-end check automatically, without another message from you or an automatic recheck. [Local feedback compatibility matrix](/docs/hooks#where-reports-appear) · [Opt-in turn-end feedback](/docs/hooks#act-on-a-turn-end-failure) · [Cloud sessions](/docs/cloud)
+The default delivery of failures depends on the agent and event. For a supported agent, opt in to `"turn_end_feedback": "continue_once"` to give it one chance to respond to a failed turn-end check automatically, without another message from you. When the agent stops again, Latch rechecks once and reports the result. [Local feedback compatibility matrix](/docs/hooks#where-reports-appear) · [Opt-in turn-end feedback](/docs/hooks#act-on-a-turn-end-failure) · [Cloud sessions](/docs/cloud)
 
 ## Go deeper
 

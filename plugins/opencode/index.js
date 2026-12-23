@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { latchExecutable, runHook } from "../extension-hook.mjs";
 import { setup } from "./v2.js";
 
-const edits = new Set(["edit", "write", "apply_patch"]);
+const edits = new Set(["edit", "write", "apply_patch", "bash"]);
 
 /** @type {import("@opencode-ai/plugin").Plugin} */
 async function server({ client, directory }) {

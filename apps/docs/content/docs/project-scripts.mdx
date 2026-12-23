@@ -29,8 +29,9 @@ to see which script Latch resolved.
 
 Install the project's dependencies first. This example uses Prettier,
 TypeScript, and Vitest. Latch uses `packageManager` to select
-npm, pnpm, Yarn, or Bun. Without that field, it uses the local lockfile or
-defaults to npm. If lockfiles point to different managers, set `packageManager`
+npm, pnpm, Yarn, or Bun. Without that field, it uses the local lockfile. A
+package with neither uses the nearest one above it in the Git worktree, such
+as a workspace root's. The default is npm. If lockfiles point to different managers, set `packageManager`
 explicitly.
 
 To reuse existing scripts in an npm project, set

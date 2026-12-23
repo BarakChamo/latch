@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, execFile } from "node:child_process";
 import {
-  chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
+  chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync,
   readdirSync, rmSync, writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -13,6 +13,8 @@ import { parseArgs, promisify } from "node:util";
 
 const exec = promisify(execFile);
 const harnesses = ["codex", "claude", "copilot"];
+// Antigravity cannot reuse the caller's keychain sign-in, so it runs only when named.
+const optional = ["antigravity"];
 const { positionals, values: { harness, help, marketplace, "continue-on-failure": continueOnFailure } } = parseArgs({
   allowPositionals: true,
   options: {
@@ -23,12 +25,12 @@ const { positionals, values: { harness, help, marketplace, "continue-on-failure"
   },
 });
 const selected = harness ?? harnesses;
-const usage = "Usage: npm run test:live -- <local-release.tar.gz> [--harness codex|claude|copilot] [--marketplace] [--continue-on-failure]";
+const usage = "Usage: npm run test:live -- <local-release.tar.gz> [--harness codex|claude|copilot|antigravity] [--marketplace] [--continue-on-failure]";
 if (help) {
   console.log(usage);
   process.exit(0);
 }
-assert(positionals.length === 1 && selected.every((name) => harnesses.includes(name)), usage);
+assert(positionals.length === 1 && selected.every((name) => [...harnesses, ...optional].includes(name)), usage);
 const [archive] = positionals;
 
 const prompt = continueOnFailure
@@ -56,13 +58,14 @@ try {
   const names = [...new Set(selected)];
   const results = await Promise.allSettled(names.map(async (name) => {
     const fixture = prepareFixture(name, bundle);
-    const events = await { codex: runCodex, claude: runClaude, copilot: runCopilot }[name](fixture);
+    const events = await { codex: runCodex, claude: runClaude, copilot: runCopilot, antigravity: runAntigravity }[name](fixture);
     assert.equal(readFileSync(join(fixture.project, "demo.txt"), "utf8"), "changed\n", `${name} did not edit the fixture`);
     const log = join(fixture.project, "checks.log");
     assert(existsSync(log), `${name} did not run Latch`);
     const checkOrder = readFileSync(log, "utf8");
     if (continueOnFailure) {
-      assert.equal(checkOrder, "turn\n", `${name} repeated validation after the failure`);
+      // The continued turn is rechecked once, in report mode.
+      assert.equal(checkOrder, "turn\nturn\n", `${name} did not recheck exactly once after the failure`);
       const messages = name === "codex" ? JSON.parse(events) : events.trim().split("\n").map(JSON.parse);
       if (name === "copilot") {
         const followUp = messages.findIndex((event) =>
@@ -73,10 +76,10 @@ try {
       } else {
         const replies = messages.filter((event) =>
           (event.method === "item/completed" && event.params.item.type === "agentMessage")
-          || event.type === "assistant");
+          || event.type === "assistant" || event.event === "result");
         assert(JSON.stringify(replies).includes(firstFailure), `${name} never quoted the failure in an assistant reply`);
       }
-      console.log(`${name}: model acted on the turn-end failure without another prompt or check`);
+      console.log(`${name}: model acted on the turn-end failure without another prompt, and Latch rechecked once`);
       return;
     }
     assert.equal(checkOrder, "edit-first\nedit-second\ntool\n", `${name} must run each check exactly once, in order. Observed ${JSON.stringify(checkOrder)}`);
@@ -147,7 +150,7 @@ function prepareFixture(name, bundle) {
     claude: ".claude-plugin/marketplace.json",
     copilot: ".github/plugin/marketplace.json",
   };
-  const marketplaceName = marketplace ? "latch-tools"
+  const marketplaceName = marketplace || !catalog[name] ? "latch-tools"
     : JSON.parse(readFileSync(join(bundle, catalog[name]), "utf8")).name;
   return { name, bundle, project, profile, marketplaceName, env: { ...environment } };
 }
@@ -198,11 +201,34 @@ async function runCopilot(fixture) {
   const env = { ...fixture.env, COPILOT_HOME: fixture.profile, COPILOT_CACHE_HOME: join(fixture.profile, "cache") };
   await install(fixture, env);
   const { stdout } = await exec("copilot", [
-    ...(continueOnFailure ? ["--trust-folder", "--sync-session=off"] : ["--no-auto-update"]), "--no-color", "--no-custom-instructions", "--disable-builtin-mcps",
+    // Headless Copilot silently skips plugin hooks in an untrusted folder.
+    "--trust-folder", ...(continueOnFailure ? ["--sync-session=off"] : ["--no-auto-update"]), "--no-color", "--no-custom-instructions", "--disable-builtin-mcps",
     "--output-format", "json", "--allow-tool=write", "--allow-tool=latch(run_turn_end)",
     "-C", fixture.project, "-p", prompt,
   ], { cwd: fixture.project, env, timeout: 90_000, maxBuffer: 8_000_000 });
   return stdout;
+}
+
+async function runAntigravity(fixture) {
+  const source = environment.LATCH_SMOKE_AGY_HOME;
+  assert(!marketplace && source && existsSync(join(source, ".gemini")),
+    "Antigravity needs an archive install and LATCH_SMOKE_AGY_HOME set to a home signed in with AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1");
+  // Each run gets a throwaway copy of the sign-in, so the plugin never lands in the source home.
+  cpSync(join(source, ".gemini"), join(fixture.profile, ".gemini"), { recursive: true });
+  const env = { ...fixture.env, HOME: fixture.profile, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: "1" };
+  const options = { cwd: fixture.project, env, timeout: 90_000, maxBuffer: 8_000_000 };
+  await exec("agy", ["plugin", "install", join(fixture.bundle, "plugins", "antigravity")], options);
+  const { stdout } = await exec("agy", [
+    "--mode", "accept-edits", "--output-format", "stream-json", "--print-timeout", "80s",
+    // Print mode denies MCP tools unless a rule allows them. Allow only the Latch tool.
+    "--settings", JSON.stringify({ permissions: { allow: ["mcp(latch_checks/run_turn_end)"] } }),
+    `-p=${prompt}`,
+  ], options);
+  // The stream names hook steps without their text. The saved transcript has it.
+  const conversation = JSON.parse(stdout.slice(0, stdout.indexOf("\n"))).conversation_id;
+  const transcript = readFileSync(join(fixture.profile, ".gemini", "antigravity-cli", "brain",
+    conversation, ".system_generated", "logs", "transcript_full.jsonl"), "utf8");
+  return stdout + transcript;
 }
 
 async function runCodex(fixture) {

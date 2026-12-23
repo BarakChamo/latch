@@ -330,13 +330,15 @@ pub(super) fn read_antigravity(
             (kind, tool.id, tool.args)
         }
         AntigravityEvent::Stop => {
-            let kind = match (payload.fully_idle, payload.continuation_active) {
-                (Some(false), _) => EventKind::Ignore,
-                (_, Some(true)) => EventKind::Interrupt,
-                _ => EventKind::Stop {
+            let kind = if payload.fully_idle == Some(false) {
+                EventKind::Ignore
+            } else {
+                // An active continuation still reaches Stop, which rechecks Latch's own
+                // follow-up and ignores every other repeated stop.
+                EventKind::Stop {
                     stop_hook_active: payload.continuation_active,
                     extension_can_continue: false,
-                },
+                }
             };
             (kind, None, None)
         }

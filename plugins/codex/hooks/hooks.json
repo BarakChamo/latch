@@ -33,7 +33,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "^apply_patch$",
+        "matcher": "^(apply_patch|Bash)$",
         "hooks": [
           {
             "type": "command",
@@ -45,7 +45,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "^apply_patch$",
+        "matcher": "^(apply_patch|Bash)$",
         "hooks": [
           {
             "type": "command",

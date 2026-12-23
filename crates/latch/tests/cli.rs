@@ -146,6 +146,28 @@ fn config_init_preserves_script_discovery_and_refuses_to_overwrite() {
 }
 
 #[test]
+fn explain_lists_allowed_nested_directories_and_rejects_escaping_patterns() {
+    let output = run_with_args(
+        Some(r#"{"nested":["packages/*"],"commands":[["check"]]}"#),
+        &["explain"],
+    );
+    assert!(output.status.success(), "{output:?}");
+    let plan: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(plan["nested"], serde_json::json!(["packages/*"]));
+
+    for (nested, diagnostic) in [
+        (r#"["../other"]"#, "invalid project-relative pattern"),
+        ("[]", "nested must contain at least one value"),
+    ] {
+        let config = format!(r#"{{"nested":{nested},"commands":[["check"]]}}"#);
+        let output = run_with_args(Some(&config), &["explain"]);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(stderr.contains(diagnostic), "{stderr}");
+    }
+}
+
+#[test]
 fn schema_reference_is_editor_metadata() {
     let config = r#"{"$schema":"./missing.schema.json","commands":[["check"]]}"#;
     let output = run_with_args(Some(config), &["explain"]);
@@ -706,4 +728,39 @@ fn cloud_setup_leaves_invalid_settings_untouched() {
         );
         assert_eq!(fs::read_to_string(&settings).unwrap(), original);
     }
+}
+
+#[test]
+fn a_package_uses_the_manager_of_the_workspace_around_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("repo");
+    let package = root.join("packages/api");
+    fs::create_dir_all(root.join(".git")).unwrap();
+    fs::create_dir_all(&package).unwrap();
+    let scripts = r#"{"scripts":{"hook:turnend":"echo example"}}"#;
+    fs::write(package.join("package.json"), scripts).unwrap();
+    let manager = || {
+        let output = Command::new(env!("CARGO_BIN_EXE_latch"))
+            .current_dir(&package)
+            .args(["explain", "turn_end"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let explained: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+        explained["commands"][0][0].as_str().unwrap().to_owned()
+    };
+
+    // A lockfile outside the repository says nothing about it.
+    fs::write(temp.path().join("yarn.lock"), "").unwrap();
+    assert_eq!(manager(), "npm");
+
+    // The workspace root's lockfile applies, and its declared manager takes precedence.
+    fs::write(root.join("bun.lock"), "").unwrap();
+    assert_eq!(manager(), "bun");
+    fs::write(root.join("package.json"), r#"{"packageManager":"pnpm@10"}"#).unwrap();
+    assert_eq!(manager(), "pnpm");
+
+    // The package's own lockfile is nearer than either.
+    fs::write(package.join("package-lock.json"), "{}").unwrap();
+    assert_eq!(manager(), "npm");
 }

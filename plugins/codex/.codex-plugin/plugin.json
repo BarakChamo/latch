@@ -1,7 +1,8 @@
 {
   "name": "latch",
-  "version": "0.1.11",
+  "version": "0.2.0",
   "description": "Run project checks after native edits and at turn end.",
   "hooks": "./hooks/hooks.json",
+  "skills": "./skills/",
   "mcpServers": "./.mcp.json"
 }

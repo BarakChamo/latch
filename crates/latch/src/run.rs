@@ -1,12 +1,21 @@
 //! Runs configured commands sequentially and preserves their individual outcomes.
 
-use crate::config::{FailureOutput, HookEntry, OnFailure, OnSuccess, RtkFilter, TailLines};
+use crate::config::{
+    FailureOutput, HookEntry, OnFailure, OnSuccess, RtkFilter, TailLines, Timeout,
+};
 use crate::output::{self, PREVIEW_BYTES};
 use crate::rtk;
 use std::fmt::Write as _;
-use std::io::{self, Write};
-use std::path::Path;
-use std::process::{Command, Output};
+use std::io::{self, Read, Seek, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::time::{Duration, Instant};
+
+const POLL_INTERVAL: Duration = Duration::from_millis(10);
+
+// The running check's process group, read by the signal thread. Zero means none.
+#[cfg(unix)]
+static ACTIVE_GROUP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
 
 pub(crate) struct Report {
     failed: bool,
@@ -17,10 +26,25 @@ pub(crate) struct Report {
 struct Entry {
     number: usize,
     program: String,
+    // The nested config directory the command ran in, shown in its report line.
+    directory: Option<PathBuf>,
     outcome: Result<Output, io::Error>,
+    // The limit the command exceeded before Latch killed it, as shown in its report line.
+    timed_out: Option<String>,
     failure_output: FailureOutput,
     tail_lines: TailLines,
     rtk_filter: RtkFilter,
+}
+
+/// Who reads the output. Agents get each tool's agent format and a default time limit.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Reader {
+    /// A harness hook. The harness stops the whole hook, so its commands share one limit.
+    Hook,
+    /// An MCP tool call. The default limit applies to each command.
+    Tool,
+    /// A person or CI, who can stop a slow command. Only a configured limit applies.
+    Terminal,
 }
 
 #[derive(Clone, Copy)]
@@ -63,8 +87,10 @@ impl Report {
                 Some(diagnostic) => writeln!(message, "{diagnostic}"),
                 None => writeln!(
                     message,
-                    "latch: command {} ({:?}) succeeded",
-                    entry.number, entry.program
+                    "latch: command {} ({:?}){} succeeded",
+                    entry.number,
+                    entry.program,
+                    entry.place()
                 ),
             }
             .expect("writing to a String cannot fail");
@@ -131,17 +157,30 @@ impl Entry {
         !output.status.success() && (stdout_omitted || stderr_omitted)
     }
 
+    fn place(&self) -> String {
+        self.directory
+            .as_ref()
+            .map(|directory| format!(" in {}", directory.display()))
+            .unwrap_or_default()
+    }
+
     fn diagnostic(&self) -> Option<String> {
         let number = self.number;
         let program = &self.program;
+        let place = self.place();
+        if let Some(limit) = &self.timed_out {
+            return Some(format!(
+                "latch: command {number} ({program:?}){place} failed: timed out after {limit}"
+            ));
+        }
         match &self.outcome {
             Ok(output) if output.status.success() => None,
             Ok(output) => Some(format!(
-                "latch: command {number} ({program:?}) failed: {}",
+                "latch: command {number} ({program:?}){place} failed: {}",
                 output.status
             )),
             Err(error) => Some(format!(
-                "latch: could not run command {number} ({program:?}): {error}"
+                "latch: could not run command {number} ({program:?}){place}: {error}"
             )),
         }
     }
@@ -237,6 +276,8 @@ fn append_compact(message: &mut String, text: &str, original_bytes: usize) {
 fn looks_like_diagnostic(line: &str) -> bool {
     let prefix = utf8_prefix(line, 240).to_ascii_lowercase();
     prefix.starts_with("fail ")
+        || prefix.starts_with("(fail)")
+        || prefix.starts_with("<error")
         || prefix.starts_with("fail:")
         || prefix.starts_with("failed ")
         || prefix.starts_with("--- fail:")
@@ -257,8 +298,30 @@ fn utf8_prefix(text: &str, limit: usize) -> &str {
     &text[..end]
 }
 
-/// Runs entries in order with one report. A launch error counts as a failure.
-pub(crate) fn run(directory: &Path, entries: impl IntoIterator<Item = HookEntry>) -> Report {
+/// Runs entries in order with one report. A launch error counts as a failure, and so does a
+/// command left without time because earlier ones used what the hook's commands share.
+pub(crate) fn run(directory: &Path, entries: Vec<HookEntry>, reader: Reader) -> Report {
+    run_within(directory, entries, reader, Timeout::default())
+}
+
+/// `run` with an explicit default limit.
+fn run_within(
+    directory: &Path,
+    entries: Vec<HookEntry>,
+    reader: Reader,
+    default: Timeout,
+) -> Report {
+    let limits = Limits {
+        default: (reader != Reader::Terminal).then_some(default.seconds()),
+        // A longer configured timeout means the harness limit was raised to fit it.
+        shared: (reader == Reader::Hook).then(|| {
+            let configured = entries.iter().filter_map(|entry| entry.timeout);
+            configured
+                .map(Timeout::seconds)
+                .fold(default.seconds(), u64::max)
+        }),
+        started: Instant::now(),
+    };
     let mut report = Report {
         failed: false,
         command_count: 0,
@@ -266,30 +329,88 @@ pub(crate) fn run(directory: &Path, entries: impl IntoIterator<Item = HookEntry>
     };
     let mut number = 0;
     for entry in entries {
-        run_entry(directory, entry, &mut report, &mut number);
+        run_entry(directory, entry, reader, &limits, &mut report, &mut number);
     }
     report.command_count = number;
     report
 }
 
-fn run_entry(directory: &Path, entry: HookEntry, report: &mut Report, number: &mut usize) {
+/// Seconds that bound the commands of one run. `None` means no limit.
+struct Limits {
+    default: Option<u64>,
+    shared: Option<u64>,
+    started: Instant,
+}
+
+impl Limits {
+    /// The time a command may take and how a report describes that limit, or an error when
+    /// the commands before it left none.
+    fn next(&self, configured: Option<Timeout>) -> io::Result<Option<(Duration, String)>> {
+        let own = configured
+            .map(Timeout::seconds)
+            .or(self.default)
+            .map(|seconds| (Duration::from_secs(seconds), format!("{seconds} s")));
+        let Some(shared) = self.shared else {
+            return Ok(own);
+        };
+        let left = Duration::from_secs(shared).saturating_sub(self.started.elapsed());
+        if left.is_zero() {
+            return Err(io::Error::other(format!(
+                "earlier commands used the {shared} s that one hook's commands share"
+            )));
+        }
+        Ok(match own {
+            // The first command starts microseconds into the shared time, so allow for that.
+            Some((limit, text)) if limit <= left + POLL_INTERVAL => Some((limit, text)),
+            _ => Some((
+                left,
+                format!(
+                    "{:.0} s, the rest of the {shared} s that one hook's commands share",
+                    left.as_secs_f64()
+                ),
+            )),
+        })
+    }
+}
+
+fn run_entry(
+    directory: &Path,
+    entry: HookEntry,
+    reader: Reader,
+    limits: &Limits,
+    report: &mut Report,
+    number: &mut usize,
+) {
     for command in entry.commands {
         *number += 1;
         let (program, arguments) = command
             .split_first()
             .expect("validated commands have an executable");
-        let outcome = Command::new(program)
-            .args(arguments)
-            .current_dir(directory)
-            .output();
-        let failed = outcome
+        let nested = entry
+            .directory
             .as_ref()
-            .map_or(true, |output| !output.status.success());
+            .map(|nested| directory.join(nested));
+        let directory = nested.as_deref().unwrap_or(directory);
+        let result = limits.next(entry.timeout).and_then(|limit| {
+            let (limit, text) = limit.unzip();
+            let (output, timed_out) = execute(directory, program, arguments, limit, reader)?;
+            Ok((output, text.filter(|_| timed_out)))
+        });
+        let (outcome, timed_out) = match result {
+            Ok((output, timed_out)) => (Ok(output), timed_out),
+            Err(error) => (Err(error), None),
+        };
+        let failed = timed_out.is_some()
+            || outcome
+                .as_ref()
+                .map_or(true, |output| !output.status.success());
         if failed || entry.on_success == OnSuccess::Output {
             report.entries.push(Entry {
                 number: *number,
                 program: program.clone(),
+                directory: entry.directory.clone(),
                 outcome,
+                timed_out,
                 failure_output: entry.failure_output,
                 tail_lines: entry.tail_lines,
                 rtk_filter: entry.rtk_filter.clone(),
@@ -302,9 +423,258 @@ fn run_entry(directory: &Path, entry: HookEntry, report: &mut Report, number: &m
     }
 }
 
+/// Runs one command in its own process group and kills the group at any deadline.
+/// Returns the captured output and whether the deadline passed.
+fn execute(
+    directory: &Path,
+    program: &str,
+    arguments: &[String],
+    limit: Option<Duration>,
+    reader: Reader,
+) -> io::Result<(Output, bool)> {
+    // File-backed streams let the deadline loop poll without draining pipes.
+    let mut stdout = tempfile::tempfile()?;
+    let mut stderr = tempfile::tempfile()?;
+    let mut command = Command::new(program);
+    command
+        .args(arguments)
+        .current_dir(directory)
+        .stdin(Stdio::null())
+        .stdout(stdout.try_clone()?)
+        .stderr(stderr.try_clone()?);
+    // Bun and other tools print shorter, tagged diagnostics when this is set.
+    if reader != Reader::Terminal && std::env::var_os("AGENT").is_none() {
+        command.env("AGENT", "1");
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt as _;
+        command.process_group(0);
+        stop_checks_on_signal();
+    }
+    let mut child = command.spawn()?;
+    #[cfg(unix)]
+    ACTIVE_GROUP.store(
+        rustix::process::Pid::from_child(&child)
+            .as_raw_nonzero()
+            .get(),
+        std::sync::atomic::Ordering::SeqCst,
+    );
+    let waited = wait_until(&mut child, limit.map(|limit| Instant::now() + limit));
+    #[cfg(unix)]
+    ACTIVE_GROUP.store(0, std::sync::atomic::Ordering::SeqCst);
+    let (status, timed_out) = waited?;
+    let read = |file: &mut std::fs::File| -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        file.rewind()?;
+        file.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    };
+    let output = Output {
+        status,
+        stdout: read(&mut stdout)?,
+        stderr: read(&mut stderr)?,
+    };
+    Ok((output, timed_out))
+}
+
+fn wait_until(child: &mut Child, deadline: Option<Instant>) -> io::Result<(ExitStatus, bool)> {
+    // Short waits first, so a fast command does not pay a whole poll interval.
+    let mut pause = Duration::from_micros(200);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Ok((status, false)),
+            Ok(None) if deadline.is_none_or(|deadline| Instant::now() < deadline) => {
+                std::thread::sleep(pause);
+                pause = (pause * 2).min(POLL_INTERVAL);
+            }
+            Ok(None) => {
+                kill(child);
+                return Ok((child.wait()?, true));
+            }
+            Err(error) => {
+                kill(child);
+                let _ = child.wait();
+                return Err(error);
+            }
+        }
+    }
+}
+
+fn kill(child: &mut Child) {
+    #[cfg(unix)]
+    kill_group(
+        rustix::process::Pid::from_child(child)
+            .as_raw_nonzero()
+            .get(),
+    );
+    // shortcut: on Windows only the direct child is killed, so grandchildren can outlive the
+    // deadline; upgrade to a Job Object if Windows checks are reported to leak processes.
+    let _ = child.kill();
+}
+
+#[cfg(unix)]
+fn kill_group(group: i32) {
+    if let Some(group) = rustix::process::Pid::from_raw(group) {
+        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+    }
+}
+
+/// When a harness stops Latch, stop the running check's group before Latch exits.
+#[cfg(unix)]
+fn stop_checks_on_signal() {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    static INSTALL: std::sync::Once = std::sync::Once::new();
+    INSTALL.call_once(|| {
+        // Without the handler, the per-command deadline still bounds each check.
+        let Ok(mut signals) = signal_hook::iterator::Signals::new([SIGTERM, SIGINT, SIGHUP]) else {
+            return;
+        };
+        std::thread::spawn(move || {
+            for signal in signals.forever() {
+                kill_group(ACTIVE_GROUP.load(std::sync::atomic::Ordering::SeqCst));
+                let _ = signal_hook::low_level::emulate_default_handler(signal);
+            }
+        });
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use crate::config::{HookName, load};
+
+    #[cfg(unix)]
+    #[test]
+    fn deadline_kills_the_command_group_and_reports_the_timeout() {
+        let directory = tempfile::tempdir().unwrap();
+        // The shell is the group leader; the background sleep is a grandchild in its group.
+        let script = "sleep 30 & echo $! > pid; echo started; wait";
+        let started = Instant::now();
+        let (output, timed_out) = execute(
+            directory.path(),
+            "sh",
+            &["-c".into(), script.into()],
+            Some(Duration::from_secs(1)),
+            Reader::Hook,
+        )
+        .unwrap();
+        assert!(timed_out);
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(output.stdout, b"started\n");
+
+        let entry = Entry {
+            number: 1,
+            program: "sh".into(),
+            directory: None,
+            outcome: Ok(output),
+            timed_out: Some("1 s".into()),
+            failure_output: FailureOutput::default(),
+            tail_lines: TailLines::default(),
+            rtk_filter: RtkFilter::default(),
+        };
+        let message = entry.diagnostic().unwrap();
+        assert_eq!(
+            message,
+            "latch: command 1 (\"sh\") failed: timed out after 1 s"
+        );
+
+        // An orphaned member is reparented and reaped shortly after the group is killed.
+        let pid = std::fs::read_to_string(directory.path().join("pid")).unwrap();
+        let alive = || {
+            Command::new("kill")
+                .args(["-0", pid.trim()])
+                .stderr(Stdio::null())
+                .status()
+                .unwrap()
+                .success()
+        };
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while alive() && Instant::now() < deadline {
+            std::thread::sleep(POLL_INTERVAL);
+        }
+        assert!(!alive(), "grandchild {pid} outlived the deadline");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn commands_within_the_deadline_keep_their_status_and_streams() {
+        let directory = tempfile::tempdir().unwrap();
+        let (output, timed_out) = execute(
+            directory.path(),
+            "sh",
+            &["-c".into(), "echo out; echo err >&2; exit 3".into()],
+            Some(Duration::from_secs(100)),
+            Reader::Hook,
+        )
+        .unwrap();
+        assert!(!timed_out);
+        assert_eq!(output.status.code(), Some(3));
+        assert_eq!(output.stdout, b"out\n");
+        assert_eq!(output.stderr, b"err\n");
+    }
+
+    /// Runs `commands` with a 2 s default and returns the report and whether `ran` was created.
+    #[cfg(unix)]
+    fn run_limited(settings: &str, commands: &str, reader: Reader) -> (String, bool) {
+        let directory = tempfile::tempdir().unwrap();
+        let config = format!(r#"{{"defaults":{{{settings}}},"commands":[{commands}]}}"#);
+        std::fs::write(directory.path().join("latch.json"), config).unwrap();
+        let entries = load(directory.path(), HookName::TurnEnd).unwrap().unwrap();
+        let limit = Timeout::try_from(2).unwrap();
+        let report = run_within(directory.path(), entries.into_vec(), reader, limit);
+        (
+            report.message(directory.path()),
+            directory.path().join("ran").exists(),
+        )
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hook_reports_every_result_when_its_commands_use_up_the_shared_time() {
+        // Given commands that each finish within the limit but not together
+        let commands =
+            r#"["sh","-c","echo first; exit 3"],["sleep","1.2"],["sleep","1.2"],["touch","ran"]"#;
+        std::thread::scope(|scope| {
+            // When a hook runs them, the report keeps every result and names what did not run.
+            scope.spawn(|| {
+                let (hook, ran) = run_limited("", commands, Reader::Hook);
+                assert!(hook.contains("exit status: 3\nstdout:\nfirst"), "{hook}");
+                let cut = "command 3 (\"sleep\") failed: timed out after";
+                assert!(hook.contains(cut), "{hook}");
+                let skipped = "command 4 (\"touch\"): earlier commands used the 2 s";
+                assert!(hook.contains(skipped), "{hook}");
+                assert!(!ran);
+            });
+            // A longer configured timeout raises the shared limit. Tool calls do not share one.
+            for (settings, reader) in [(r#""timeout":30"#, Reader::Hook), ("", Reader::Tool)] {
+                scope.spawn(move || {
+                    let (message, ran) = run_limited(settings, commands, reader);
+                    assert!(!message.contains("sleep") && ran, "{message}");
+                });
+            }
+        });
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_terminal_run_has_no_limit_until_one_is_configured() {
+        let slow = r#"["sleep","2.5"]"#;
+        std::thread::scope(|scope| {
+            for (settings, reader, expected) in [
+                ("", Reader::Terminal, ""),
+                (r#""timeout":1"#, Reader::Terminal, "after 1 s"),
+                ("", Reader::Tool, "after 2 s"),
+            ] {
+                scope.spawn(move || {
+                    let (message, _) = run_limited(settings, slow, reader);
+                    assert!(message.contains(expected), "{message}");
+                    assert_eq!(message.is_empty(), expected.is_empty(), "{message}");
+                });
+            }
+        });
+    }
 
     #[test]
     fn tail_preserves_blank_lines_and_shortens_long_unicode_lines_from_the_left() {

@@ -15,6 +15,8 @@ pub(crate) enum Outcome {
     NotConfigured,
     NoCommands,
     ConfigurationError,
+    /// Checks were held because their config changed during the turn.
+    ConfigChanged,
 }
 
 pub(crate) fn observe(project: &Path) {

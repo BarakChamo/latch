@@ -127,7 +127,7 @@ impl ServerHandler for ProjectDirectory {
         Ok(ListToolsResult::with_all_items(vec![
             self.tool(
                 RUN_TOOL,
-                "Run the project's configured Latch turn-end commands now and return their results. Commands may modify the workspace.",
+                "Run the project's configured Latch turn-end commands now and return their results. Latch hooks already run them at the end of each turn, so call this only when asked or when no hook report is expected. Commands may modify the workspace.",
                 Map::new(),
                 vec![],
             ),
@@ -172,7 +172,7 @@ impl ServerHandler for ProjectDirectory {
         output::prune_if_due();
         let result = match config::load(&directory, config::HookName::TurnEnd) {
             Ok(Some(entries)) => {
-                let report = run::run(&directory, entries.into_vec());
+                let report = run::run(&directory, entries.into_vec(), run::Reader::Tool);
                 let message = report.message(&directory);
                 if report.failed() {
                     CallToolResult::error(vec![ContentBlock::text(message)])

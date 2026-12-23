@@ -5,6 +5,7 @@ use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use serde::de::{DeserializeSeed, MapAccess, SeqAccess, Visitor, value::MapAccessDeserializer};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::BTreeMap,
     fmt, fs, io,
     io::Write,
     path::{Path, PathBuf},
@@ -24,10 +25,30 @@ const STARTER: &str = r#"{
 pub(crate) fn initialize(directory: &Path) -> io::Result<()> {
     let mut starter = tempfile::NamedTempFile::new_in(directory)?;
     starter.write_all(STARTER.as_bytes())?;
+    let path = directory.join(CONFIG_FILENAME);
+    match_target_mode(starter.as_file(), &path)?;
     starter
-        .persist_noclobber(directory.join(CONFIG_FILENAME))
+        .persist_noclobber(path)
         .map_err(|error| error.error)?;
     Ok(())
+}
+
+/// Gives a staged replacement the target's permissions, or 0644 for a new Unix file,
+/// because temporary files start owner-only.
+pub(crate) fn match_target_mode(staged: &fs::File, target: &Path) -> io::Result<()> {
+    match fs::metadata(target) {
+        Ok(metadata) => staged.set_permissions(metadata.permissions()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                staged.set_permissions(fs::Permissions::from_mode(0o644))
+            }
+            #[cfg(not(unix))]
+            Ok(())
+        }
+        Err(error) => Err(error),
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -39,6 +60,9 @@ struct Config {
     hooks: Option<Hooks>,
     #[serde(default)]
     turn_end_feedback: TurnEndFeedback,
+    #[serde(default)]
+    agent_hint: bool,
+    nested: Option<Vec<String>>,
     #[serde(default)]
     defaults: Settings,
 }
@@ -201,6 +225,7 @@ struct EntryConfig {
     failure_output: Option<FailureOutput>,
     tail_lines: Option<TailLines>,
     rtk_filter: Option<RtkFilter>,
+    timeout: Option<Timeout>,
 }
 
 #[derive(Default, Deserialize)]
@@ -212,6 +237,7 @@ struct Settings {
     failure_output: Option<FailureOutput>,
     tail_lines: Option<TailLines>,
     rtk_filter: Option<RtkFilter>,
+    timeout: Option<Timeout>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -309,6 +335,36 @@ impl TailLines {
     }
 }
 
+/// Seconds one command may run. The default stays under the 120-second harness hook timeouts,
+/// so the commands of one hook also share it.
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(try_from = "u64")]
+pub(crate) struct Timeout(u64);
+
+impl Default for Timeout {
+    fn default() -> Self {
+        Self(100)
+    }
+}
+
+impl TryFrom<u64> for Timeout {
+    type Error = &'static str;
+
+    fn try_from(value: u64) -> Result<Self, Self::Error> {
+        if (1..=86_400).contains(&value) {
+            Ok(Self(value))
+        } else {
+            Err("timeout must be between 1 and 86400 seconds")
+        }
+    }
+}
+
+impl Timeout {
+    pub(crate) fn seconds(self) -> u64 {
+        self.0
+    }
+}
+
 pub(crate) struct HookEntry {
     pub(crate) when: When,
     pub(crate) on_success: OnSuccess,
@@ -316,8 +372,12 @@ pub(crate) struct HookEntry {
     pub(crate) failure_output: FailureOutput,
     pub(crate) tail_lines: TailLines,
     pub(crate) rtk_filter: RtkFilter,
+    /// `None` leaves the limit to whoever runs the command.
+    pub(crate) timeout: Option<Timeout>,
     pub(crate) filters: PathFilters,
     pub(crate) commands: Vec<Vec<String>>,
+    /// The nested config directory, relative to the project root, that the commands run in.
+    pub(crate) directory: Option<PathBuf>,
 }
 
 impl HookEntry {
@@ -363,6 +423,16 @@ pub(crate) enum ConfigError {
     InvalidPath(HookName, String),
     CompilePaths(HookName, globset::Error),
     InvalidExtension(HookName, String),
+    InvalidNested(PatternError),
+    Nested(PathBuf, Box<ConfigError>),
+}
+
+/// Why a list of directory or path patterns was rejected.
+#[derive(Debug)]
+pub(crate) enum PatternError {
+    Empty,
+    Invalid(String),
+    Compile(globset::Error),
 }
 
 impl fmt::Display for ConfigError {
@@ -392,6 +462,17 @@ impl fmt::Display for ConfigError {
                 "invalid extension {extension:?} in hooks.{}.extensions",
                 name.name()
             ),
+            Self::InvalidNested(PatternError::Empty) => {
+                write!(formatter, "nested must contain at least one value")
+            }
+            Self::InvalidNested(PatternError::Invalid(path)) => write!(
+                formatter,
+                "nested contains an invalid project-relative pattern: {path:?}"
+            ),
+            Self::InvalidNested(PatternError::Compile(error)) => {
+                write!(formatter, "invalid nested: {error}")
+            }
+            Self::Nested(directory, error) => write!(formatter, "{}: {error}", directory.display()),
             Self::InvalidCommand(name, number) => write!(
                 formatter,
                 "command {number} for {} in latch.json needs a nonempty executable and arguments without NUL bytes",
@@ -419,7 +500,186 @@ pub(crate) fn load(
 pub(crate) struct LoadedHook {
     pub(crate) config_path: Option<PathBuf>,
     pub(crate) turn_end_feedback: TurnEndFeedback,
+    pub(crate) agent_hint: bool,
+    pub(crate) nested: Option<NestedDirectories>,
     pub(crate) entries: Option<HookEntries<HookEntry>>,
+}
+
+impl LoadedHook {
+    /// Whether deciding what to run needs the changed paths.
+    pub(crate) fn needs_comparison(&self) -> bool {
+        self.nested.is_some()
+            || self
+                .entries
+                .as_ref()
+                .is_some_and(HookEntries::needs_comparison)
+    }
+}
+
+/// The root's `nested` list: the only directories whose own `latch.json` may add checks.
+pub(crate) struct NestedDirectories {
+    pub(crate) patterns: Vec<String>,
+    globs: GlobSet,
+}
+
+impl NestedDirectories {
+    /// Groups changed paths by their nearest allowed directory that has a `latch.json`.
+    /// Keys are relative to `root`, the project root. Values are relative to their key.
+    /// `changed` is relative to `worktree`. Paths outside every such directory are dropped.
+    pub(crate) fn group(
+        &self,
+        root: &Path,
+        worktree: &Path,
+        changed: &[PathBuf],
+    ) -> BTreeMap<PathBuf, Vec<PathBuf>> {
+        let mut groups = BTreeMap::<PathBuf, Vec<PathBuf>>::new();
+        let Ok(root) = root.canonicalize() else {
+            return groups;
+        };
+        let Ok(prefix) = root.strip_prefix(worktree) else {
+            return groups;
+        };
+        // Files in one folder share an answer, so a large change costs a few lookups.
+        let mut nearest = BTreeMap::<&Path, Option<&Path>>::new();
+        for path in changed {
+            let Ok(path) = path.strip_prefix(prefix) else {
+                continue;
+            };
+            let Some(parent) = path.parent() else {
+                continue;
+            };
+            let found = *nearest.entry(parent).or_insert_with(|| {
+                // Ancestors end at the empty root path, which is not a nested directory.
+                parent.ancestors().find(|directory| {
+                    !directory.as_os_str().is_empty()
+                        && self.globs.is_match(directory)
+                        && root.join(directory).join(CONFIG_FILENAME).is_file()
+                })
+            });
+            if let Some(directory) = found
+                && let Ok(inside) = path.strip_prefix(directory)
+            {
+                groups
+                    .entry(directory.to_path_buf())
+                    .or_default()
+                    .push(inside.to_path_buf());
+            }
+        }
+        groups
+    }
+}
+
+/// Whether a path names a file that can define commands for its own directory.
+pub(crate) fn defines_commands(path: &Path) -> bool {
+    path.file_name().is_some_and(|name| {
+        name == CONFIG_FILENAME || MANIFESTS.iter().any(|manifest| name == *manifest)
+    })
+}
+
+/// Resolves one nested directory's entries that apply to the paths changed inside it.
+/// Session-wide settings in a nested file are ignored, because the root file owns them.
+pub(crate) fn load_nested(
+    root: &Path,
+    directory: &Path,
+    selected: HookName,
+    changed: &[PathBuf],
+) -> Result<Vec<HookEntry>, ConfigError> {
+    let entries = load(&root.join(directory), selected)
+        .map_err(|error| ConfigError::Nested(directory.to_path_buf(), Box::new(error)))?;
+    Ok(entries
+        .map(HookEntries::into_vec)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|entry| {
+            !entry.filters.is_set() || changed.iter().any(|path| entry.filters.matches(path))
+        })
+        .map(|entry| HookEntry {
+            directory: Some(directory.to_path_buf()),
+            ..entry
+        })
+        .collect())
+}
+
+const MANIFESTS: [&str; 2] = ["package.json", "pyproject.toml"];
+
+/// Finds the nearest ancestor with `latch.json`, else one with a discovered manifest,
+/// within the enclosing Git worktree. Outside Git, the directory itself is the root.
+pub(crate) fn project_root(directory: &Path) -> PathBuf {
+    let (mut config, mut manifest) = (None, None);
+    for ancestor in directory.ancestors() {
+        if config.is_none() && ancestor.join(CONFIG_FILENAME).is_file() {
+            config = Some(ancestor);
+        }
+        if manifest.is_none() && MANIFESTS.iter().any(|file| ancestor.join(file).is_file()) {
+            manifest = Some(ancestor);
+        }
+        if ancestor.join(".git").exists() {
+            return config.or(manifest).unwrap_or(directory).to_path_buf();
+        }
+    }
+    directory.to_path_buf()
+}
+
+/// The nearest ancestor that holds a Git worktree, or `None` outside Git.
+pub(crate) fn checkout(directory: &Path) -> Option<&Path> {
+    directory
+        .ancestors()
+        .find(|ancestor| ancestor.join(".git").exists())
+}
+
+/// Whether the directory's own config or scripts define any check. An invalid config counts,
+/// because its error must be reported.
+pub(crate) fn is_configured(directory: &Path) -> bool {
+    [HookName::AfterEdit, HookName::TurnEnd]
+        .into_iter()
+        .any(|name| {
+            !matches!(load_with_source(directory, name),
+                Ok(loaded) if loaded.entries.is_none() && loaded.nested.is_none())
+        })
+}
+
+/// Hashes what defines commands so a turn can detect config written during it.
+pub(crate) fn fingerprint(directory: &Path) -> String {
+    use sha2::Digest;
+    let mut hash = sha2::Sha256::new();
+    for file in [CONFIG_FILENAME].iter().chain(&MANIFESTS) {
+        let contents = fs::read(directory.join(file)).ok();
+        // Definitions have a fixed length, so an absent one cannot be confused with another file's.
+        hash.update(definition(Path::new(file), contents.as_deref()).unwrap_or_default());
+        hash.update([0]);
+    }
+    format!("{:x}", hash.finalize())
+}
+
+/// Hashes the part of a config file that decides which commands run: all of `latch.json`, and
+/// only the scripts and package manager of a manifest, so adding a dependency changes nothing.
+/// `None` means the file defines no commands. An unreadable manifest is hashed whole.
+pub(crate) fn definition(file: &Path, contents: Option<&[u8]>) -> Option<String> {
+    use sha2::Digest;
+    let contents = contents?;
+    let hash = |bytes: &[u8]| Some(format!("{:x}", sha2::Sha256::digest(bytes)));
+    let selected = match file.file_name()?.to_str()? {
+        "package.json" => serde_json::from_slice::<serde_json::Value>(contents)
+            .map(|package| serde_json::json!([package["scripts"], package["packageManager"]]))
+            .ok(),
+        "pyproject.toml" => toml::from_slice::<toml::Table>(contents)
+            .ok()
+            .and_then(|project| {
+                let scripts = project
+                    .get("project")
+                    .and_then(|table| table.get("scripts"));
+                serde_json::to_value([scripts]).ok()
+            }),
+        _ => None,
+    };
+    let Some(selected) = selected else {
+        return hash(contents);
+    };
+    let scripts = &selected[0];
+    if scripts.is_null() || scripts.as_object().is_some_and(serde_json::Map::is_empty) {
+        return None;
+    }
+    hash(selected.to_string().as_bytes())
 }
 
 /// Resolves the hook and reports the config file that was successfully read.
@@ -428,7 +688,7 @@ pub(crate) fn load_with_source(
     selected: HookName,
 ) -> Result<LoadedHook, ConfigError> {
     let path = directory.join(CONFIG_FILENAME);
-    let (config_path, config) = match fs::read(&path) {
+    let (config_path, mut config): (_, Config) = match fs::read(&path) {
         Ok(bytes) => (
             Some(path),
             serde_json::from_slice(&bytes).map_err(ConfigError::Parse)?,
@@ -436,9 +696,20 @@ pub(crate) fn load_with_source(
         Err(error) if error.kind() == io::ErrorKind::NotFound => (None, Config::default()),
         Err(error) => return Err(ConfigError::Read(error)),
     };
+    let nested = config
+        .nested
+        .take()
+        .map(|patterns| {
+            compile_paths(&patterns)
+                .map(|globs| NestedDirectories { patterns, globs })
+                .map_err(ConfigError::InvalidNested)
+        })
+        .transpose()?;
     Ok(LoadedHook {
         config_path,
         turn_end_feedback: config.turn_end_feedback,
+        agent_hint: config.agent_hint,
+        nested,
         entries: resolve_hook(directory, selected, config)?,
     })
 }
@@ -538,8 +809,10 @@ fn resolve(
             .rtk_filter
             .or_else(|| defaults.rtk_filter.clone())
             .unwrap_or_default(),
+        timeout: hook.timeout.or(defaults.timeout),
         filters,
         commands,
+        directory: None,
     })
 }
 
@@ -550,8 +823,13 @@ fn compile_filters(
 ) -> Result<PathFilters, ConfigError> {
     let globs = paths
         .as_deref()
-        .map(|patterns| compile_paths(name, patterns))
-        .transpose()?;
+        .map(compile_paths)
+        .transpose()
+        .map_err(|error| match error {
+            PatternError::Empty => ConfigError::EmptyFilter(name, "paths"),
+            PatternError::Invalid(path) => ConfigError::InvalidPath(name, path),
+            PatternError::Compile(error) => ConfigError::CompilePaths(name, error),
+        })?;
     if let Some(extensions) = &mut extensions {
         if extensions.is_empty() {
             return Err(ConfigError::EmptyFilter(name, "extensions"));
@@ -575,9 +853,9 @@ fn compile_filters(
     })
 }
 
-fn compile_paths(name: HookName, patterns: &[String]) -> Result<GlobSet, ConfigError> {
+fn compile_paths(patterns: &[String]) -> Result<GlobSet, PatternError> {
     if patterns.is_empty() {
-        return Err(ConfigError::EmptyFilter(name, "paths"));
+        return Err(PatternError::Empty);
     }
     let mut builder = GlobSetBuilder::new();
     for pattern in patterns {
@@ -585,19 +863,17 @@ fn compile_paths(name: HookName, patterns: &[String]) -> Result<GlobSet, ConfigE
             || Path::new(pattern).is_absolute()
             || pattern.split('/').any(|part| part == "..")
         {
-            return Err(ConfigError::InvalidPath(name, pattern.clone()));
+            return Err(PatternError::Invalid(pattern.clone()));
         }
         builder.add(
             GlobBuilder::new(pattern)
                 .literal_separator(true)
                 .backslash_escape(true)
                 .build()
-                .map_err(|error| ConfigError::CompilePaths(name, error))?,
+                .map_err(PatternError::Compile)?,
         );
     }
-    builder
-        .build()
-        .map_err(|error| ConfigError::CompilePaths(name, error))
+    builder.build().map_err(PatternError::Compile)
 }
 
 fn validate_commands(name: HookName, commands: &[Vec<String>]) -> Result<(), ConfigError> {

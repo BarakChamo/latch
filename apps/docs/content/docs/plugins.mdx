@@ -210,7 +210,7 @@ Approve the tool if your harness prompts you. Both plugins also expose `run_turn
 the diagnostics reach the model in the same turn. At turn end, the default
 gives the report to the next prompt. Use
 [`continue_once`](/docs/hooks#act-on-a-turn-end-failure) to give the agent one
-automatic chance to respond, without rerunning the turn-end check.
+automatic chance to respond. Latch then rechecks once and reports the result.
 
 Local verification covers signed-in sessions in Antigravity CLI 1.5.14,
 App 2.34.0, and standalone IDE 2.8.0 on macOS. Gemini CLI 0.70.0 was tested

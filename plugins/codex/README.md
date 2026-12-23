@@ -32,7 +32,7 @@ content changes, including preexisting dirty files that change again.
 Projects without Git or without a commit still run their checks at stop.
 Snapshots are stored under
 `$CODEX_HOME/latch/baselines-v1` (default `~/.codex` for `CODEX_HOME`) and
-normally removed on stop or interrupt.
+removed on interrupt or after seven days.
 
 Latch also runs validation if the Git index can hide edits, such as when
 paths are marked assume-unchanged or skip-worktree.

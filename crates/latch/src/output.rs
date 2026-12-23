@@ -117,16 +117,52 @@ pub(crate) fn prune_if_due() {
         return;
     };
     let now = SystemTime::now();
-    let recently_swept = root
-        .join(SWEEP_STAMP)
+    if !swept_recently(&root.join(SWEEP_STAMP), now) {
+        let _ = sweep(&root, now);
+    }
+}
+
+fn swept_recently(stamp: &Path, now: SystemTime) -> bool {
+    stamp
         .symlink_metadata()
         .and_then(|metadata| metadata.modified())
         .is_ok_and(|modified| {
             now.duration_since(modified)
                 .is_ok_and(|elapsed| elapsed < SWEEP_INTERVAL)
-        });
-    if !recently_swept {
-        let _ = sweep(&root, now);
+        })
+}
+
+/// Hourly removes expired entries, files or directories, from disposable state
+/// directories under `root`, such as hook baselines left by interrupted turns.
+pub(crate) fn prune_state_if_due(root: &Path, directories: &[&str]) {
+    let now = SystemTime::now();
+    let stamp = root.join(SWEEP_STAMP);
+    if swept_recently(&stamp, now) || !root.is_dir() {
+        return;
+    }
+    let entries = directories
+        .iter()
+        .filter_map(|directory| fs::read_dir(root.join(directory)).ok())
+        .flatten()
+        .flatten();
+    for entry in entries {
+        let Ok(metadata) = entry.metadata() else {
+            continue;
+        };
+        if metadata
+            .modified()
+            .is_ok_and(|modified| expired(modified, now))
+        {
+            // Cleanup is best effort. Another process may already have removed it.
+            let _ = if metadata.is_dir() {
+                fs::remove_dir_all(entry.path())
+            } else {
+                fs::remove_file(entry.path())
+            };
+        }
+    }
+    if let Ok(file) = tempfile::NamedTempFile::new_in(root) {
+        let _ = file.persist(stamp);
     }
 }
 
@@ -299,7 +335,8 @@ fn legacy_positions(bytes: &[u8]) -> Option<(Range<usize>, usize)> {
     (split <= bytes.len()).then_some((LEGACY_HEADER_BYTES..split, split))
 }
 
-/// Replays raw streams or a bounded literal search within a single saved command.
+/// Replays raw streams or a bounded literal search within a single saved command. The log may
+/// belong to `project` or to a folder around it, since an agent can move into a subfolder.
 pub(crate) fn replay(
     project: &Path,
     reference: &str,
@@ -334,17 +371,22 @@ pub(crate) fn replay(
             ));
         }
     }
-    let directory = project_cache(project)?;
-    if reference.is_absolute() && reference != directory.join(filename) {
-        return Err(output_not_found());
-    }
-    let record = read_record(&directory, id).map_err(|error| {
-        if error.kind() == io::ErrorKind::NotFound {
-            output_not_found()
-        } else {
-            error
+    let mut found = None;
+    for around in project.canonicalize()?.ancestors() {
+        let directory = project_cache(around)?;
+        if reference.is_absolute() && reference != directory.join(filename) {
+            continue;
         }
-    })?;
+        match read_record(&directory, id) {
+            Ok(record) => {
+                found = Some(record);
+                break;
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    let record = found.ok_or_else(output_not_found)?;
     let (original_stdout, original_stderr) = record.streams();
     if let Some(query) = query {
         write_matches(

@@ -146,7 +146,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let report = run::run(directory, entries.into_vec());
+    let report = run::run(directory, entries.into_vec(), run::Reader::Terminal);
     if let Err(error) = report.replay(io::stdout(), io::stderr()) {
         eprintln!("latch: could not report command output: {error}");
         return ExitCode::FAILURE;
@@ -229,7 +229,9 @@ fn explanation(
     let config::LoadedHook {
         config_path,
         turn_end_feedback,
+        nested,
         entries,
+        ..
     } = config::load_with_source(directory, selected)?;
     let mut response = Map::from_iter([
         ("config".into(), json!(config_path)),
@@ -238,6 +240,9 @@ fn explanation(
     ]);
     if selected == HookName::TurnEnd {
         response.insert("turn_end_feedback".into(), json!(turn_end_feedback));
+    }
+    if let Some(nested) = nested {
+        response.insert("nested".into(), json!(nested.patterns));
     }
     match entries {
         None => {}
@@ -284,6 +289,7 @@ fn explain_entry(selected: HookName, entry: HookEntry) -> Map<String, Value> {
         ("failure_output".into(), json!(entry.failure_output)),
         ("tail_lines".into(), json!(entry.tail_lines)),
         ("rtk_filter".into(), json!(entry.rtk_filter)),
+        ("timeout".into(), json!(entry.timeout.unwrap_or_default())),
         ("commands".into(), json!(entry.commands)),
         ("paths".into(), json!(entry.filters.paths)),
         ("extensions".into(), json!(entry.filters.extensions)),

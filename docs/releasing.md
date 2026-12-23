@@ -2,8 +2,10 @@
 
 Keep the version in `crates/latch/Cargo.toml`, the root and distribution npm
 manifests, and the harness plugin manifests aligned. Update `Cargo.lock` and
-`package-lock.json` when the version changes. The packager verifies the
-versions before creating artifacts.
+`package-lock.json` when the version changes. Then run
+`npm run package:release -- cloud` to regenerate the docs site's cloud hook
+downloads from the templates in `crates/latch/src/install/cloud/`. The
+packager verifies the versions and those downloads before creating artifacts.
 
 ## Build the artifacts
 
@@ -60,8 +62,8 @@ Publish the matching GitHub release before pushing a version update to
 the default-branch commands in clean profiles with no Latch on `PATH`.
 
 ```sh
-npm run test:live -- dist/latch-0.1.11-aarch64-apple-darwin.tar.gz --marketplace
-npm run test:extensions -- dist/latch-0.1.11-aarch64-apple-darwin.tar.gz --marketplace
+npm run test:live -- dist/latch-0.2.0-aarch64-apple-darwin.tar.gz --marketplace
+npm run test:extensions -- dist/latch-0.2.0-aarch64-apple-darwin.tar.gz --marketplace
 ```
 
 Run the [published plugin smoke workflow](https://github.com/BarakChamo/latch/actions/workflows/plugin-release-smoke.yml)
@@ -75,8 +77,19 @@ the live test. Omit `--harness` to test Codex, Claude Code, and GitHub
 Copilot CLI together, or repeat the option to select multiple harnesses.
 
 ```sh
-npm run test:live -- dist/latch-0.1.11-aarch64-apple-darwin.tar.gz
-npm run test:live -- dist/latch-0.1.11-aarch64-apple-darwin.tar.gz --harness copilot
+npm run test:live -- dist/latch-0.2.0-aarch64-apple-darwin.tar.gz
+npm run test:live -- dist/latch-0.2.0-aarch64-apple-darwin.tar.gz --harness copilot
+```
+
+Antigravity runs only when named, because its sign-in lives in the system
+keychain and cannot be copied into a temporary profile. Sign in once to a
+dedicated home with file token storage, then point the test at it. Each run
+copies that sign-in into a throwaway home and never installs into yours.
+
+```sh
+mkdir -m 700 -p ~/.latch-smoke/agy
+HOME=~/.latch-smoke/agy AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy login --no-browser
+LATCH_SMOKE_AGY_HOME=~/.latch-smoke/agy npm run test:live -- dist/latch-0.2.0-aarch64-apple-darwin.tar.gz --harness antigravity
 ```
 
 The test installs the plugin in temporary directories, sends a
@@ -98,7 +111,7 @@ when available. The test removes its temporary files on exit.
 Install OpenCode and Pi 1.5.2 on your `PATH`, then run:
 
 ```sh
-npm run test:extensions -- dist/latch-0.1.11-aarch64-apple-darwin.tar.gz
+npm run test:extensions -- dist/latch-0.2.0-aarch64-apple-darwin.tar.gz
 ```
 
 The test runs both real CLIs against a scripted localhost model with
@@ -118,7 +131,7 @@ the checksums and includes all five binaries in one npm package.
 
 ```sh
 npm run package:npm-cli -- dist
-npm publish dist/latch-hooks-0.1.11.tgz
+npm publish dist/latch-hooks-0.2.0.tgz
 ```
 
 Verify the published package with `npm install -g latch-hooks` and
@@ -126,7 +139,7 @@ Verify the published package with `npm install -g latch-hooks` and
 registry serves the version and its tarball through the install command.
 The scoped platform artifacts are used by GitHub Releases and plugin launchers.
 
-The npm build also emits `barakchamo-latch-agent-plugins-0.1.11.tgz`, a
+The npm build also emits `barakchamo-latch-agent-plugins-0.2.0.tgz`, a
 separate Pi and OpenCode package. Publishing it to npm with public access
 makes its `pi-package` keyword discoverable in the
 [Pi package gallery](https://pi.dev/packages). Publish the corresponding

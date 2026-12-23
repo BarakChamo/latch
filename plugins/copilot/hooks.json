@@ -16,7 +16,7 @@
     "postToolUse": [
       {
         "type": "command",
-        "matcher": "create|edit|str_replace_editor|apply_patch",
+        "matcher": "create|edit|str_replace_editor|apply_patch|bash",
         "bash": "\"${PLUGIN_ROOT}/bin/latch\" hook copilot postToolUse",
         "timeoutSec": 120
       }
@@ -37,7 +37,7 @@
     "preToolUse": [
       {
         "type": "command",
-        "matcher": "create|edit|str_replace_editor|apply_patch",
+        "matcher": "create|edit|str_replace_editor|apply_patch|bash",
         "bash": "\"${PLUGIN_ROOT}/bin/latch\" hook copilot preToolUse || true",
         "timeoutSec": 10
       }
