@@ -5,7 +5,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "cache=\"$HOME/.cache/latch/cloud/v0.5.0\"; binary=\"$cache/latch\"; if [ ! -x \"$binary\" ]; then case \"$(uname -s):$(uname -m)\" in Linux:x86_64) platform=linux-x64 ;; Linux:aarch64|Linux:arm64) platform=linux-arm64 ;; Darwin:x86_64) platform=darwin-x64 ;; Darwin:arm64) platform=darwin-arm64 ;; *) echo 'Latch requires macOS or glibc Linux on ARM64 or x64.' >&2; exit 1 ;; esac; asset=\"https://github.com/BarakChamo/latch/releases/download/v0.5.0/barakchamo-latch-$platform-0.5.0.tgz\"; mkdir -p \"$cache\" && temp=$(mktemp -d \"$cache/download.XXXXXX\") || exit 1; trap 'rm -rf \"$temp\"' EXIT; curl -q -fsSL --proto \"=https\" --proto-redir \"=https\" --max-time 30 -o \"$temp/latch.tgz\" \"$asset\" && curl -q -fsSL --proto \"=https\" --proto-redir \"=https\" --max-time 30 -o \"$temp/latch.sha256\" \"$asset.sha256\" && read -r expected _ < \"$temp/latch.sha256\" && if command -v sha256sum >/dev/null; then sum=$(sha256sum \"$temp/latch.tgz\"); else sum=$(shasum -a 256 \"$temp/latch.tgz\"); fi && [ \"${sum%% *}\" = \"$expected\" ] && tar -xOzf \"$temp/latch.tgz\" package/latch > \"$temp/latch\" && chmod 755 \"$temp/latch\" && mv -f \"$temp/latch\" \"$binary\" || { echo 'Latch: could not download or verify its binary.' >&2; exit 1; }; rm -rf \"$temp\"; trap - EXIT; fi; exec \"$binary\" hook claude-code",
+            "command": "cache=\"$HOME/.cache/latch/cloud/v0.6.0\"; binary=\"$cache/latch\"; if [ ! -x \"$binary\" ]; then case \"$(uname -s):$(uname -m)\" in Linux:x86_64) platform=linux-x64 ;; Linux:aarch64|Linux:arm64) platform=linux-arm64 ;; Darwin:x86_64) platform=darwin-x64 ;; Darwin:arm64) platform=darwin-arm64 ;; *) echo 'Latch requires macOS or glibc Linux on ARM64 or x64.' >&2; exit 1 ;; esac; asset=\"https://github.com/BarakChamo/latch/releases/download/v0.6.0/barakchamo-latch-$platform-0.6.0.tgz\"; mkdir -p \"$cache\" && temp=$(mktemp -d \"$cache/download.XXXXXX\") || exit 1; trap 'rm -rf \"$temp\"' EXIT; curl -q -fsSL --proto \"=https\" --proto-redir \"=https\" --max-time 30 -o \"$temp/latch.tgz\" \"$asset\" && curl -q -fsSL --proto \"=https\" --proto-redir \"=https\" --max-time 30 -o \"$temp/latch.sha256\" \"$asset.sha256\" && read -r expected _ < \"$temp/latch.sha256\" && if command -v sha256sum >/dev/null; then sum=$(sha256sum \"$temp/latch.tgz\"); else sum=$(shasum -a 256 \"$temp/latch.tgz\"); fi && [ \"${sum%% *}\" = \"$expected\" ] && tar -xOzf \"$temp/latch.tgz\" package/latch > \"$temp/latch\" && chmod 755 \"$temp/latch\" && mv -f \"$temp/latch\" \"$binary\" || { echo 'Latch: could not download or verify its binary.' >&2; exit 1; }; rm -rf \"$temp\"; trap - EXIT; fi; exec \"$binary\" hook claude-code",
             "timeout": 120
           }
         ]
@@ -16,7 +16,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$HOME/.cache/latch/cloud/v0.5.0\"/latch hook claude-code",
+            "command": "\"$HOME/.cache/latch/cloud/v0.6.0\"/latch hook claude-code",
             "timeout": 120
           }
         ]
@@ -27,7 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$HOME/.cache/latch/cloud/v0.5.0\"/latch hook claude-code"
+            "command": "\"$HOME/.cache/latch/cloud/v0.6.0\"/latch hook claude-code"
           }
         ]
       }
@@ -37,7 +37,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$HOME/.cache/latch/cloud/v0.5.0\"/latch hook claude-code"
+            "command": "\"$HOME/.cache/latch/cloud/v0.6.0\"/latch hook claude-code"
           }
         ]
       }
@@ -48,7 +48,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$HOME/.cache/latch/cloud/v0.5.0\"/latch hook claude-code",
+            "command": "\"$HOME/.cache/latch/cloud/v0.6.0\"/latch hook claude-code",
             "timeout": 120
           }
         ]
@@ -60,7 +60,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$HOME/.cache/latch/cloud/v0.5.0\"/latch hook claude-code",
+            "command": "\"$HOME/.cache/latch/cloud/v0.6.0\"/latch hook claude-code",
             "timeout": 10
           }
         ]
