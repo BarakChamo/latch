@@ -299,7 +299,7 @@ Extract it and move the executable from `bin` into a folder on your `PATH`.
 **Cargo**
 
 ```sh
-cargo install --locked --git https://github.com/BarakChamo/latch --tag v0.3.0 latch
+cargo install --locked --git https://github.com/BarakChamo/latch --tag v0.4.0 latch
 ```
 
 Run `latch --version` to confirm the install.
