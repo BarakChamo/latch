@@ -40,6 +40,8 @@ struct Entry {
     program: String,
     // As configured, so `CHANGED_FILES` does not make each run a different check.
     command: Vec<String>,
+    // The files that stood in for `CHANGED_FILES`, if they were known.
+    changed_files: Vec<String>,
     failures: Failures,
     // What to show of a failure, once compared with earlier results.
     shown: Option<Shown>,
@@ -95,17 +97,15 @@ impl Report {
             {
                 continue;
             }
-            let compared = known::compare(
-                &entry.location(project),
-                &entry.command,
-                entry.failures,
-                session,
-                entry.failed(),
-                [&output.stdout, &output.stderr]
-                    .map(|bytes| String::from_utf8_lossy(bytes))
-                    .each_ref()
-                    .map(|text| text.as_ref()),
-            );
+            let text = [&output.stdout, &output.stderr].map(|bytes| String::from_utf8_lossy(bytes));
+            let checked = known::Checked {
+                directory: &entry.location(project),
+                command: &entry.command,
+                files: &entry.changed_files,
+                failed: entry.failed(),
+                streams: text.each_ref().map(|text| text.as_ref()),
+            };
+            let compared = known::compare(&checked, entry.failures, session);
             match compared {
                 Ok(shown) if entry.failed() => entry.shown = Some(shown),
                 Ok(_) => {}
@@ -222,7 +222,12 @@ impl Entry {
             },
             Some(Shown::All(note)) => {
                 let omitted = self.append_preview(project, message, output);
-                writeln!(message, "{note}").expect("writing to a String cannot fail");
+                // A baseline belongs to the folder it is saved in.
+                if let Some(nested) = &self.directory {
+                    message.push_str(&format!("In {}: ", nested.display()));
+                }
+                message.push_str(note);
+                message.push('\n');
                 return omitted;
             }
             _ => return self.append_preview(project, message, output),
@@ -439,7 +444,7 @@ pub(crate) fn run(
 pub(crate) fn save_baseline(
     directory: &Path,
     entries: Vec<HookEntry>,
-) -> io::Result<Vec<(String, Option<usize>)>> {
+) -> io::Result<Vec<(String, Option<String>)>> {
     let stop = AtomicBool::new(false);
     let entries = entries.into_iter().map(|entry| HookEntry {
         on_success: OnSuccess::Output,
@@ -462,7 +467,7 @@ pub(crate) fn save_baseline(
             }
             _ => None,
         };
-        summary.push((entry.command.join(" "), lines.as_ref().map(Lines::len)));
+        summary.push((entry.command.join(" "), lines.as_ref().map(Lines::summary)));
         results.extend(lines.map(|lines| (entry.command, lines)));
     }
     known::save_baseline(directory, results)?;
@@ -632,6 +637,10 @@ fn run_command(
         number,
         program: program.clone(),
         command: command.to_vec(),
+        changed_files: match command.iter().any(|argument| argument == CHANGED_FILES) {
+            true => entry.changed_files.clone().unwrap_or_default(),
+            false => Vec::new(),
+        },
         failures: entry.failures,
         shown: None,
         directory: entry.directory.clone(),
@@ -805,6 +814,7 @@ mod tests {
             number: 1,
             program: "sh".into(),
             command: Vec::new(),
+            changed_files: Vec::new(),
             failures: Failures::All,
             shown: None,
             directory: None,

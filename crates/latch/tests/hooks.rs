@@ -2684,3 +2684,120 @@ fn timeouts_are_never_treated_as_known() {
         assert!(report.contains("stuck"), "{report}");
     }
 }
+
+#[test]
+fn failures_are_compared_on_a_harness_that_sent_no_prompt() {
+    for mode in ["new_in_run", "new_in_turn", "new_in_session"] {
+        let project = project_with_failures(mode);
+        let stop = |failures: &str| {
+            project.write("failures", failures);
+            project.claude_code_hook("Stop", false).to_string()
+        };
+        stop(OLD);
+        let report = stop(OLD_AND_NEW);
+        assert!(report.contains("new one"), "{mode}: {report}");
+        assert!(!report.contains("old one"), "{mode}: {report}");
+    }
+}
+
+/// A project whose edit check prints each changed file's own failures.
+fn project_with_file_checks(mode: &str) -> Project {
+    let project = Project::new();
+    project.write(
+        "latch.json",
+        &json!({"hooks": {"after_edit": {
+            "failures": mode,
+            "commands": [["sh", "-c", "grep -rn bad \"$@\" && exit 1 || exit 0", "sh", "{changed_files}"]],
+        }}})
+        .to_string(),
+    );
+    for file in ["a.txt", "b.txt"] {
+        project.write(file, &format!("bad old in {file}\n"));
+    }
+    project.init();
+    project
+}
+
+fn edit(project: &Project, file: &str, content: &str) -> String {
+    let hook = |event: &str| {
+        project.send_hook(
+            "claude-code",
+            None,
+            json!({"hook_event_name": event, "session_id": "one", "tool_name": "Edit",
+                "tool_use_id": format!("{file}{}", content.len()), "cwd": project.root.path(),
+                "tool_input": {"file_path": project.root.path().join(file)}}),
+        )
+    };
+    hook("PreToolUse");
+    project.write(file, content);
+    hook("PostToolUse").to_string()
+}
+
+#[test]
+fn an_edit_check_compares_each_file_with_its_own_last_result() {
+    for mode in ["new_in_run", "new_in_turn", "new_in_session"] {
+        let project = project_with_file_checks(mode);
+        project.claude_code_hook("UserPromptSubmit", false);
+        assert!(edit(&project, "a.txt", "bad old in a.txt\n1\n").contains("old in a"));
+        assert!(edit(&project, "b.txt", "bad old in b.txt\n1\n").contains("old in b"));
+        let report = edit(&project, "a.txt", "bad old in a.txt\nbad new in a.txt\n");
+        assert!(report.contains("new in a"), "{mode}: {report}");
+        assert!(!report.contains("old in a"), "{mode}: {report}");
+    }
+}
+
+#[test]
+fn a_baseline_of_the_whole_project_covers_a_check_of_one_file() {
+    let project = project_with_file_checks("new_since_baseline");
+    let saved = Command::new(env!("CARGO_BIN_EXE_latch"))
+        .arg("baseline")
+        .current_dir(project.root.path())
+        .env("XDG_STATE_HOME", project.harness_home.path())
+        .output()
+        .unwrap();
+    assert!(saved.status.success(), "{saved:?}");
+    project.claude_code_hook("UserPromptSubmit", false);
+    let report = edit(&project, "a.txt", "bad old in a.txt\nbad new in a.txt\n");
+    assert!(report.contains("new in a"), "{report}");
+    assert!(!report.contains("old in a"), "{report}");
+}
+
+#[test]
+fn hooks_that_finish_together_keep_each_others_results() {
+    let project = project_with_file_checks("new_in_run");
+    let files: Vec<String> = (0..12).map(|number| format!("f{number}.txt")).collect();
+    project.claude_code_hook("UserPromptSubmit", false);
+    std::thread::scope(|scope| {
+        for file in &files {
+            let project = &project;
+            scope.spawn(move || edit(project, file, &format!("bad old in {file}\n")));
+        }
+    });
+    for file in &files {
+        let report = edit(&project, file, &format!("bad old in {file}\n\n"));
+        assert!(!report.contains("First result"), "{file}: {report}");
+    }
+}
+
+#[test]
+fn a_baseline_tells_a_silent_failure_from_a_pass() {
+    let project = Project::new();
+    project.write(
+        "latch.json",
+        r#"{"hooks":{"turn_end":{"commands":[["true"],["false"],["sh","-c","echo x; exit 1"]]}}}"#,
+    );
+    let saved = Command::new(env!("CARGO_BIN_EXE_latch"))
+        .arg("baseline")
+        .current_dir(project.root.path())
+        .env("XDG_STATE_HOME", project.harness_home.path())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&saved.stdout);
+    for line in [
+        "true: passes",
+        "false: fails without output",
+        "exit 1: 1 known line\n",
+    ] {
+        assert!(text.contains(line), "{text}");
+    }
+}

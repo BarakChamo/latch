@@ -1315,7 +1315,7 @@ fn check_workspace(
         run::Reader::Hook,
         &AtomicBool::new(false),
     );
-    if let Some(session) = record.and_then(known::Session::from_record) {
+    if let Some(session) = record.map(known::Session::from_record) {
         report.hide_known(directory, &session);
     }
     let outcome = if report.failed() {

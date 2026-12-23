@@ -531,6 +531,21 @@ fn nested_configs_work_without_any_root_checks() {
 }
 
 #[test]
+fn a_missing_baseline_names_the_folder_to_save_it_in() {
+    let repo = Monorepo::new(&["packages/*"]);
+    repo.write(
+        "packages/api/latch.json",
+        r#"{"commands":[["sh","-c","echo broken; exit 1"]],"defaults":{"failures":"new_since_baseline"}}"#,
+    );
+    let repo = repo.commit();
+    let (_, reply) = repo.turn(|| repo.write("packages/api/src/main.rs", "edited"));
+    assert!(
+        reply.contains("In packages/api: No baseline is saved"),
+        "{reply}"
+    );
+}
+
+#[test]
 fn only_the_root_file_decides_whether_a_failed_turn_continues() {
     let failing = |repo: &Monorepo| {
         json!([

@@ -246,18 +246,35 @@ What to expect:
   everything.
 - **The first result is shown whole** when there is nothing to compare it with.
   Save a baseline first to avoid that, above all with
-  [`{changed_files}`](#check-only-the-changed-files), where each file is new
-  to Latch the first time it changes.
+  [`{changed_files}`](#check-only-the-changed-files), where each file has its
+  own results and is new to Latch the first time it changes.
 - **A known failure does not count as a failed turn**, so it does not start a
   `continue_once` follow-up. `on_failure: "stop"` still stops at it, so use
   `"collect"` with this setting.
 - **Timeouts and crashes always show**, as do direct `latch run` and
   `run_turn_end` calls.
 
-Latch compares lines of output and ignores line numbers, durations, and
-totals. This works with any tool, but it is not exact. If a known message
-changes its wording, it appears as new. If only a number in it changes, it
-stays known. With `"failure_output": "rtk"`, RTK receives only the new lines.
+### How failures are compared
+
+Latch compares lines of output, so it works with any tool that prints lines.
+It ignores what an unrelated edit changes: line numbers, durations, totals,
+progress, colors, and the source quoted around an error. It is checked against
+recorded output from about 50 tools and formats, including ESLint, Biome,
+Oxlint, TypeScript, Vitest, Jest, Bun, Ruff, mypy, Pyright, pytest, Cargo, Go,
+RSpec, PHPUnit, JUnit, and .NET.
+
+It is not exact:
+
+- If a known message changes its wording, it appears as new. If only a number
+  in it changes, it stays known.
+- If the same message appears once more in a file, Latch cannot tell which one
+  is new, so it shows up to five copies with their positions.
+- Formats that put everything on one line, such as `eslint --format json`,
+  cannot be compared. Use the tool's normal output.
+- Tools that quote source without marking the error, such as Bandit and AVA,
+  can repeat a known failure after an edit next to it.
+
+With `"failure_output": "rtk"`, RTK receives only the new lines.
 
 ## Run checks in parallel
 

@@ -214,8 +214,7 @@ fn save_baseline() -> ExitCode {
     println!("Saved a baseline:");
     for (command, known) in results {
         match known {
-            Some(0) => println!("  {command}: passes"),
-            Some(lines) => println!("  {command}: {lines} known lines"),
+            Some(known) => println!("  {command}: {known}"),
             None => println!("  {command}: not saved, because it did not finish"),
         }
     }

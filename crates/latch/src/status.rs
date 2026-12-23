@@ -3,7 +3,7 @@
 use crate::{config::HookName, explanation, output};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::{fs, io, path::Path, time::SystemTime};
+use std::{fs, io, io::Write, path::Path, time::SystemTime};
 
 #[derive(Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -84,7 +84,7 @@ pub(crate) fn replace_file(path: &Path, value: &impl Serialize) -> io::Result<()
     let directory = path.parent().expect("a state file has a parent");
     fs::create_dir_all(directory)?;
     let mut file = tempfile::NamedTempFile::new_in(directory)?;
-    serde_json::to_writer(&mut file, value)?;
+    file.write_all(&serde_json::to_vec(value)?)?;
     file.persist(path)?;
     Ok(())
 }
