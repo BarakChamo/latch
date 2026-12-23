@@ -323,9 +323,10 @@ fn utf8_prefix(text: &str, limit: usize) -> &str {
     &text[..end]
 }
 
-/// Runs entries in order with one report. A `parallel` entry starts its commands together. A launch error counts as a failure, and so does a
-/// command left without time because earlier ones used what the hook's commands share.
-/// Setting `stop` kills the running command and starts no more, leaving a partial report.
+/// Runs entries in order with one report. A `parallel` entry starts its commands together.
+/// A launch error counts as a failure, and so does a command left without time because earlier
+/// ones used what the hook's commands share. Setting `stop` kills the running commands and
+/// starts no more, leaving a partial report.
 pub(crate) fn run(
     directory: &Path,
     entries: Vec<HookEntry>,

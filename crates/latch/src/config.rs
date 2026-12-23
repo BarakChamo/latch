@@ -15,6 +15,7 @@ pub(crate) const CONFIG_FILENAME: &str = "latch.json";
 pub(crate) const CHANGED_FILES: &str = "{changed_files}";
 /// Keeps an expanded command under the 32 KiB that Windows allows.
 const CHANGED_FILES_BYTES: usize = 24 * 1024;
+
 /// Gives a staged replacement the target's permissions, or 0644 for a new Unix file,
 /// because temporary files start owner-only.
 pub(crate) fn match_target_mode(staged: &fs::File, target: &Path) -> io::Result<()> {
