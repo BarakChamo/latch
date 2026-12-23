@@ -63,6 +63,7 @@ async function verify(host, bundle) {
   writeFileSync(fixture, "ready\n");
   writeFileSync(join(project, ".gitignore"), "checks.log\n");
   writeJson(join(project, "latch.json"), {
+    agent_hint: true,
     hooks: {
       after_edit: {
         commands: [
@@ -188,6 +189,8 @@ async function verify(host, bundle) {
     await turn("FIXTURE_NOOP");
     assert.equal(forTurn("NOOP").length, 2, `${host} did not complete the native no-op edit`);
     assert(!existsSync(counter), `${host} ran checks for an already-dirty no-op`);
+    assert(JSON.stringify(forTurn("NOOP")[0].model.messages).includes("automatically after each file edit"),
+      `${host} did not give the model the agent hint`);
     const changed = await turn("FIXTURE_CHANGE");
     assert.equal(readFileSync(fixture, "utf8"), "new edit to dirty file\n", changed.stdout);
     assert.equal(readFileSync(counter, "utf8"), "edit\nsecond-edit\nturn\n");
