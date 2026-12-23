@@ -10,6 +10,8 @@ use std::{fs, io, path::Path, time::SystemTime};
 pub(crate) enum Outcome {
     Passed,
     Failed,
+    /// Checks failed only as they already did, under the `failures` setting.
+    KnownFailures,
     Unchanged,
     Filtered,
     NotConfigured,
@@ -70,13 +72,21 @@ fn timestamp() -> u64 {
 fn write(project: &Path, name: &str, value: &impl Serialize) {
     // Status is diagnostic. Failure to save it must not change hook behavior.
     let _ = (|| -> io::Result<()> {
-        let directory = directory(project)?;
-        fs::create_dir_all(&directory)?;
-        let mut file = tempfile::NamedTempFile::new_in(&directory)?;
-        serde_json::to_writer(&mut file, value)?;
-        file.persist(directory.join(format!("status-{name}.json")))?;
-        Ok(())
+        replace_file(
+            &directory(project)?.join(format!("status-{name}.json")),
+            value,
+        )
     })();
+}
+
+/// Writes JSON so that a reader sees the old file or the new one.
+pub(crate) fn replace_file(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    let directory = path.parent().expect("a state file has a parent");
+    fs::create_dir_all(directory)?;
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    serde_json::to_writer(&mut file, value)?;
+    file.persist(path)?;
+    Ok(())
 }
 
 fn directory(project: &Path) -> io::Result<std::path::PathBuf> {

@@ -73,6 +73,9 @@ prompt” means your next message in the same session and project. See
 Passing checks are silent, and so are turns that changed nothing. Ask the agent
 to call `latch_status`, or run `latch status`, to see which one happened.
 
+If you [report only new failures](/docs/configuration#report-only-new-failures), a
+check that still fails with nothing new gets one line.
+
 Since v0.4.0, a Git project with no `latch.json` and no scripts for Latch gets one
 line at the end of its first turn, saying that nothing was checked. It appears
 where other turn-end reports appear, and once per project.

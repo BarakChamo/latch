@@ -5,6 +5,7 @@ mod discovery;
 mod hooks;
 mod init;
 mod install;
+mod known;
 mod mcp;
 mod output;
 mod rtk;
@@ -21,7 +22,7 @@ use std::sync::atomic::AtomicBool;
 use config::{HookEntries, HookEntry, HookName};
 use serde_json::{Map, Value, json};
 
-const USAGE: &str = "Usage: latch [--help|--version] | latch run <turn_end|after_edit> | latch explain [turn_end|after_edit] | latch status | latch config init | latch output <log-or-id> [--grep <text>] | latch output --prune | latch install <openhands|cursor|devin|grok|kiro> [--preview] | latch install cloud <claude|copilot|openhands> | latch hook <codex|claude-code|opencode|pi|openhands|kimi|cursor|devin|grok|kiro|gemini> | latch hook <copilot|antigravity> <event> | latch mcp [--require-project-directory]";
+const USAGE: &str = "Usage: latch [--help|--version] | latch run <turn_end|after_edit> | latch explain [turn_end|after_edit] | latch status | latch config init | latch baseline | latch output <log-or-id> [--grep <text>] | latch output --prune | latch install <openhands|cursor|devin|grok|kiro> [--preview] | latch install cloud <claude|copilot|openhands> | latch hook <codex|claude-code|opencode|pi|openhands|kimi|cursor|devin|grok|kiro|gemini> | latch hook <copilot|antigravity> <event> | latch mcp [--require-project-directory]";
 
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1).peekable();
@@ -63,6 +64,7 @@ fn main() -> ExitCode {
                 _ => usage(),
             };
         }
+        Some(arg) if arg == "baseline" && args.next().is_none() => return save_baseline(),
         Some(arg) if arg == "output" => {
             let Some(id) = args.next().and_then(|id| id.into_string().ok()) else {
                 return usage();
@@ -185,6 +187,46 @@ fn initialize_config() -> ExitCode {
     ExitCode::SUCCESS
 }
 
+/// Runs every check in the directory and saves its failures as known.
+fn save_baseline() -> ExitCode {
+    let directory = Path::new(".");
+    let saved = (|| -> Result<_, Box<dyn std::error::Error>> {
+        let mut entries = Vec::new();
+        for name in [HookName::AfterEdit, HookName::TurnEnd] {
+            let configured = config::load(directory, name)?;
+            entries.extend(configured.map(HookEntries::into_vec).unwrap_or_default());
+        }
+        if entries.is_empty() {
+            return Err("no checks are configured".into());
+        }
+        let compares = entries
+            .iter()
+            .any(|entry| entry.failures != config::Failures::All);
+        Ok((run::save_baseline(directory, entries)?, compares))
+    })();
+    let (results, compares) = match saved {
+        Ok(saved) => saved,
+        Err(error) => {
+            eprintln!("latch: could not save a baseline: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!("Saved a baseline:");
+    for (command, known) in results {
+        match known {
+            Some(0) => println!("  {command}: passes"),
+            Some(lines) => println!("  {command}: {lines} known lines"),
+            None => println!("  {command}: not saved, because it did not finish"),
+        }
+    }
+    if !compares {
+        println!(
+            "Reports still show every failure. To hide known ones, set \"failures\": \"new_since_baseline\" in latch.json."
+        );
+    }
+    ExitCode::SUCCESS
+}
+
 fn prune_output() -> ExitCode {
     match output::prune_expired() {
         Ok(removed) => {
@@ -291,6 +333,7 @@ fn explain_entry(selected: HookName, entry: HookEntry) -> Map<String, Value> {
         ("rtk_filter".into(), json!(entry.rtk_filter)),
         ("timeout".into(), json!(entry.timeout.unwrap_or_default())),
         ("parallel".into(), json!(entry.parallel)),
+        ("failures".into(), json!(entry.failures)),
         ("commands".into(), json!(entry.commands)),
         ("paths".into(), json!(entry.filters.paths)),
         ("extensions".into(), json!(entry.filters.extensions)),

@@ -4,7 +4,7 @@ mod native;
 
 use crate::{
     config::{self, HookName},
-    output, run, status,
+    known, output, run, status,
     workspace::Baseline,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -1309,16 +1309,21 @@ fn check_workspace(
             continue_once: false,
         });
     }
-    let report = run::run(
+    let mut report = run::run(
         directory,
         entries,
         run::Reader::Hook,
         &AtomicBool::new(false),
     );
+    if let Some(session) = record.and_then(known::Session::from_record) {
+        report.hide_known(directory, &session);
+    }
     let outcome = if report.failed() {
         status::Outcome::Failed
     } else if !invalid.is_empty() {
         status::Outcome::ConfigurationError
+    } else if report.has_known_failures() {
+        status::Outcome::KnownFailures
     } else if report.command_count() == 0 {
         status::Outcome::NoCommands
     } else {

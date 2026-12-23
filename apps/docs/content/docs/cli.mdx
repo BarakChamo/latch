@@ -89,6 +89,7 @@ Run these commands from the directory containing your `latch.json` or
 
 | Command | What it does |
 | --- | --- |
+| `latch baseline` | Run every check once and save its failures as known, for [reports that show only new failures](/docs/configuration#report-only-new-failures). |
 | `latch config init` | Create a `latch.json` in the current directory with [checks for the tools the project uses](/docs/configuration#create-a-config). Existing files are preserved. |
 | `latch install cloud <claude\|copilot\|openhands>` | Add cloud hooks to the harness config at the Git worktree root. Available since 0.1.8. Existing settings are preserved. [Cloud setup](/docs/cloud) |
 | `latch --help` | List available commands. |

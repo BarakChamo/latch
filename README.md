@@ -272,6 +272,20 @@ From v0.3.0, `compact` is the default.
 
 [Runnable filter example](examples/filters/) · [Failure output modes](https://barakchamo.github.io/latch/docs/configuration/#failure-output-modes)
 
+### Projects that already have failures
+
+With Latch v0.5.0 or later, reports can leave out failures that were there before
+the agent started, so new ones stand out.
+
+```json
+{
+  "defaults": { "failures": "new_in_session" }
+}
+```
+
+You can also compare with the last run, the current turn, or a baseline you
+save with `latch baseline`. [Report only new failures](https://barakchamo.github.io/latch/docs/configuration/#report-only-new-failures)
+
 ### Monorepos
 
 With Latch v0.2.0 or later, a package can keep its checks in its own
