@@ -326,3 +326,48 @@ fn server_answers_while_checks_run_and_stops_them_on_cancel_or_disconnect() {
         "a stopped run started its next check"
     );
 }
+
+/// Calls one tool in `project` and returns its result.
+fn call_tool(project: &std::path::Path, name: &str) -> Value {
+    let mut child = Command::new(env!("CARGO_BIN_EXE_latch"))
+        .arg("mcp")
+        .current_dir(project)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    let mut output = BufReader::new(child.stdout.take().unwrap());
+    let request = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+    "name": name, "arguments": {}, "_meta": {
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1"},
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }}});
+    writeln!(input, "{request}").unwrap();
+    let mut line = String::new();
+    output.read_line(&mut line).unwrap();
+    drop(input);
+    child.wait().unwrap();
+    serde_json::from_str::<Value>(&line).unwrap()["result"].clone()
+}
+
+#[test]
+fn an_agent_can_set_up_a_project_once_without_replacing_its_config() {
+    let project = tempfile::tempdir().unwrap();
+    fs::write(project.path().join("go.mod"), "module example\n").unwrap();
+    let created = call_tool(project.path(), "setup_checks");
+    assert_ne!(created["isError"], true, "{created}");
+    let message = created["content"][0]["text"].as_str().unwrap();
+    assert!(message.contains("turn_end: go test ./..."), "{message}");
+    let config = fs::read_to_string(project.path().join("latch.json")).unwrap();
+
+    let repeated = call_tool(project.path(), "setup_checks");
+    assert_eq!(repeated["isError"], true, "{repeated}");
+    let message = repeated["content"][0]["text"].as_str().unwrap();
+    assert!(message.contains("already exists"), "{message}");
+    assert_eq!(
+        fs::read_to_string(project.path().join("latch.json")).unwrap(),
+        config
+    );
+}

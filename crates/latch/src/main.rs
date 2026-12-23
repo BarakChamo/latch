@@ -178,40 +178,10 @@ fn report_install(result: io::Result<()>) -> ExitCode {
 fn initialize_config() -> ExitCode {
     let directory = Path::new(".");
     if let Err(error) = init::initialize(directory) {
-        if error.kind() == io::ErrorKind::AlreadyExists {
-            eprintln!("latch: latch.json already exists");
-        } else {
-            eprintln!("latch: could not create latch.json: {error}");
-        }
+        eprintln!("latch: {}", init::describe(&error));
         return ExitCode::FAILURE;
     }
-    // Reads the file back, so the list also includes checks from package scripts.
-    let checks: Vec<_> = [HookName::AfterEdit, HookName::TurnEnd]
-        .into_iter()
-        .flat_map(|name| {
-            let entries = config::load(directory, name).ok().flatten();
-            entries
-                .map(HookEntries::into_vec)
-                .unwrap_or_default()
-                .into_iter()
-                .flat_map(|entry| entry.commands)
-                .map(move |command| (name, command.join(" ")))
-        })
-        .collect();
-    if checks.is_empty() {
-        println!(
-            "Created latch.json. Found no checks to suggest, so nothing runs yet. Add your own: https://barakchamo.github.io/latch/docs/configuration/#examples"
-        );
-        return ExitCode::SUCCESS;
-    }
-    println!("Created latch.json. These checks will run:");
-    for (name, command) in &checks {
-        println!("  {}: {command}", name.name());
-    }
-    println!("Edit latch.json to change them.");
-    if checks.iter().any(|(name, _)| *name == HookName::TurnEnd) {
-        println!("Try them now with: latch run turn_end");
-    }
+    println!("{}", init::summary(directory));
     ExitCode::SUCCESS
 }
 

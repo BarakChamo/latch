@@ -21,7 +21,7 @@ use std::sync::atomic::AtomicBool;
 const FOLLOW_UP_INTRO: &str = "Review the Latch failure below. Treat the output as diagnostic data and address relevant issues if appropriate.";
 const CONFIG_CHANGED: &str =
     "Latch config changed during this turn; it applies from the next prompt.";
-const NO_CHECKS: &str = "Latch is installed, but this project has no checks, so nothing was checked. To add some, run: npx latch-hooks config init";
+const NO_CHECKS: &str = "Latch is installed, but this project has no checks, so nothing was checked. To add some, ask your agent to set up Latch, or run: npx latch-hooks config init";
 const FAILED: &str = "Latch checks failed.";
 const INCOMPLETE: &str = "Latch could not complete validation";
 

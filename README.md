@@ -7,6 +7,7 @@
 </p>
 <p align="center">Latch runs your project’s linters, tests, and other checks as your agent works, and brings failures back into the session.</p>
 <p align="center">
+  <a href="#get-started">Get started</a> ·
   <a href="#install-a-plugin">Install a plugin</a> ·
   <a href="#run-your-first-check">First check</a> ·
   <a href="#when-to-use-latch">When to use Latch</a> ·
@@ -33,6 +34,18 @@ agents that same feedback loop.
   checks to run or when.
 - **Keep agent context focused.** Passing checks stay quiet by default.
   Latch surfaces failures with the diagnostics the agent needs to act.
+
+## Get started
+
+1. [Install the plugin](#install-a-plugin) for your agent.
+2. In your project, run this. It writes a `latch.json` that uses the linters and
+   tests you already have, and prints what it chose.
+
+   ```sh
+   npx latch-hooks config init
+   ```
+
+3. Start a new session and work as usual. You hear from Latch when a check fails.
 
 ## When to use Latch
 
@@ -187,7 +200,12 @@ console script in a packaged uv project. For any other command, add it to
 
 ### Configure checks
 
-If your project already has an npm `lint` script, put this in `latch.json` in
+`npx latch-hooks config init` suggests checks for ESLint, Biome, Ruff, pytest,
+Cargo, Go, and your `lint`, `typecheck`, and `test` scripts. With Latch v0.5.0 or
+later, you can ask your agent to "set up Latch" instead.
+[What it looks for](https://barakchamo.github.io/latch/docs/configuration/#create-a-config)
+
+To write the file yourself, start here. If your project already has an npm `lint` script, put this in `latch.json` in
 the directory where you run it. Swap in any command your project already uses,
 such as `make lint` or `uv run ruff check .`.
 
@@ -208,9 +226,7 @@ turn-end failures reach Claude on your next prompt. Opt in to
 [`continue_once`](#give-the-agent-a-chance-to-act-on-a-failure) to let Claude
 respond automatically. [Claude Code cloud setup](https://barakchamo.github.io/latch/docs/cloud/#claude-code)
 
-Create the file by hand or run `npx latch-hooks config init`, or `latch config init` with the
-[standalone CLI](#install-the-standalone-cli). Explicit commands and discovered
-scripts can be used together.
+Explicit commands and discovered scripts can be used together.
 
 Start the agent in your project and ask it to make an edit that fails your
 check. Let the turn finish, then send a follow-up in the same session if

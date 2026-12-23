@@ -24,6 +24,17 @@ Cuando escribimos código, el IDE nos da feedback sobre la marcha. El resaltado 
 - **Ejecuta las comprobaciones automáticamente.** Los hooks del entorno las ponen en marcha después de una edición compatible o al terminar un turno que modificó el árbol de trabajo. El agente no necesita recordar qué ejecutar ni cuándo.
 - **Dedica el contexto a los problemas que requieren atención.** Por defecto, las comprobaciones que pasan no generan salida. Si alguna falla, Latch muestra el diagnóstico que el agente necesita para actuar.
 
+## Primeros pasos
+
+1. [Instala el plugin](#instalar-un-plugin) de tu agente.
+2. Ejecuta este comando en tu proyecto. Crea un `latch.json` con los linters y las pruebas que ya usas y muestra lo que eligió.
+
+   ```sh
+   npx latch-hooks config init
+   ```
+
+3. Abre una sesión nueva y trabaja como siempre. Latch te avisa cuando falla una comprobación.
+
 ## Cómo funciona
 
 Con Latch puedes detectar un error del linter justo después de editar un archivo o enterarte de que una prueba falló cuando termina un turno. Reutiliza los comandos que ya ejecutas en local o en CI y guárdalos en el proyecto para que todo el equipo pueda usar las mismas comprobaciones con distintos agentes.
@@ -137,7 +148,7 @@ Por ejemplo, si `make lint` ya funciona en tu proyecto, crea este `latch.json` e
 
 Usa una cadena para un solo comando o listas anidadas de argumentos para varios comandos. [Sintaxis de los comandos](docs/usage.md#command-syntax)
 
-Puedes crear el archivo a mano o ejecutar `latch config init` con la [CLI independiente](#instalar-la-cli-independiente). Puedes combinar comandos explícitos con los scripts detectados automáticamente.
+Puedes crear el archivo a mano o ejecutar `npx latch-hooks config init`, que propone comprobaciones según las herramientas de tu proyecto. Puedes combinar comandos explícitos con los scripts detectados automáticamente.
 
 Inicia el agente en tu proyecto y pídele que haga una edición que provoque un fallo. Si tu entorno entrega el informe en el siguiente mensaje, espera a que termine el turno y envía un mensaje en la misma sesión. Pídele al agente que llame a `latch_status` para comprobar si Latch ejecutó las comprobaciones o las omitió. Deshaz el cambio de prueba. Las comprobaciones que pasan no generan salida.
 [Guía de inicio rápido](https://barakchamo.github.io/latch/docs/quickstart/#run-your-first-check) · [Ejemplos ejecutables](examples/)

@@ -1,6 +1,6 @@
 //! Exposes turn-end checks and saved output search over local MCP stdio.
 
-use crate::{config, output, run, status};
+use crate::{config, init, output, run, status};
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ClientJsonRpcMessage,
     ClientNotification, ContentBlock, ErrorData, JsonRpcMessage, ListToolsResult,
@@ -20,10 +20,11 @@ use tokio::sync::Mutex;
 
 const STATUS_TOOL: &str = "latch_status";
 const RUN_TOOL: &str = "run_turn_end";
+const SETUP_TOOL: &str = "setup_checks";
 const SEARCH_TOOL: &str = "search_output";
 
-/// Held while checks run. Two runs at once could edit the same files, and Latch tracks one
-/// running command to stop when it is signalled.
+/// Held while checks run. Two runs at once could edit the same files, and a result
+/// should describe one state.
 static RUNNING: Mutex<()> = Mutex::const_new(());
 
 /// Stops the run when its request goes away, because the client cancelled or disconnected.
@@ -162,6 +163,12 @@ impl ServerHandler for ProjectDirectory {
                 Map::new(),
                 vec![],
             ).with_annotations(ToolAnnotations::new().read_only(true).open_world(false)),
+            self.tool(
+                SETUP_TOOL,
+                "Create latch.json with checks for the linters and tests this project already uses. Call only when the user asks to set up Latch. Keeps an existing file. The checks run from the next prompt.",
+                Map::new(),
+                vec![],
+            ).with_annotations(ToolAnnotations::new().destructive(false).open_world(false)),
         ]))
     }
 
@@ -180,6 +187,18 @@ impl ServerHandler for ProjectDirectory {
                 status::snapshot(&directory)
             ))])
             .into());
+        }
+        if request.name == SETUP_TOOL {
+            let directory = self.resolve(request.arguments)?;
+            let result = match init::initialize(&directory) {
+                Ok(()) => {
+                    CallToolResult::success(vec![ContentBlock::text(init::summary(&directory))])
+                }
+                Err(error) => {
+                    CallToolResult::error(vec![ContentBlock::text(init::describe(&error))])
+                }
+            };
+            return Ok(result.into());
         }
         if request.name != RUN_TOOL {
             return Err(ErrorData::invalid_params("unknown Latch tool", None));
