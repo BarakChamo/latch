@@ -60,9 +60,9 @@ to enable automatic checks in your agent.
 
 ## Try the CLI in your project
 
-From the directory that contains your check configuration or package
-scripts, resolve and run a check. For example, add this to your
-`latch.json` if `make lint` is your project command.
+Work from the directory that contains your check configuration or package
+scripts. If `make lint` is your project command, for example, add this to your
+`latch.json`.
 
 ```json
 {
@@ -71,6 +71,8 @@ scripts, resolve and run a check. For example, add this to your
   }
 }
 ```
+
+Then see what Latch resolved and run it.
 
 ```sh
 latch status
@@ -92,6 +94,7 @@ Run these commands from the directory containing your `latch.json` or
 | `latch baseline` | Run every check once and save its failures as known, for [reports that show only new failures](/docs/configuration#report-only-new-failures). |
 | `latch config init` | Create a `latch.json` in the current directory with [checks for the tools the project uses](/docs/configuration#create-a-config). Existing files are preserved. |
 | `latch install cloud <claude\|copilot\|openhands>` | Add cloud hooks to the harness config at the Git worktree root. Available since 0.1.8. Existing settings are preserved. [Cloud setup](/docs/cloud) |
+| `latch install <openhands\|cursor\|devin\|grok\|kiro>` | Add workspace hooks and the Latch tools for that harness. Devin and Kiro also need `--preview`. [Harness setup](/docs/plugins) |
 | `latch --help` | List available commands. |
 | `latch --version` | Print the installed version. |
 | `latch status` | Show the resolved checks and recent prompt and automatic-check activity without running anything. |

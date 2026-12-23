@@ -21,8 +21,7 @@
 
 人がコードを書くとき、IDE は作業中にフィードバックを返してくれます。シンタックスハイライトで変更を読みやすくし、保存時のリントやフォーマットで問題を早めに見つけ、型チェックで他のコードへの影響を確認できます。Latch は、コーディングエージェントにも同じ仕組みを提供します。
 
-- **チェックを自動で実行。** 対応する編集の直後や、作業ツリーに変更があったターンの終了時に、実行環境のフックがチェックを起動します。どのチェックをいつ実行するかをエージェントが覚えておく必要はありません。
-- **コンテキストを問題に集中させる。** 成功したチェックの出力は、既定では表示されません。失敗時には、エージェントが対処に使える診断情報を返します。
+対応する編集の直後や、作業ツリーに変更があったターンの終了時に、実行環境のフックがチェックを起動します。どのチェックをいつ実行するかをエージェントが覚えておく必要はありません。成功したチェックの出力は、既定では表示されません。失敗時には、エージェントが対処に使える診断情報を返します。
 
 ## はじめに
 
@@ -43,13 +42,12 @@
 
 | イベント | チェックが実行されるタイミング |
 | --- | --- |
-| `after_edit` | 対応するファイル編集ツールが作業ツリーを変更した直後。リントなどの短時間で終わるチェックに向いています。 |
+| `after_edit` | 対応するファイル編集が作業ツリーを変更した直後。Claude Code、Codex、Copilot CLI、OpenCode、Pi、Antigravity では、作業ツリーを変更したシェルコマンドも対象です。リントなどの短時間で終わるチェックに向いています。 |
 | `turn_end` | 作業ツリーに変更を加えたターンが終了したとき。シェル経由の編集も対象になり、テストの実行に向いています。 |
 
-- **実際に変更があった場合だけ実行。** Latch は編集やターンの前後で、Git から見えるファイルを比較します。作業ツリーに以前から未コミットの変更があっても、内容が変わらない編集や読み取り専用のターンでは、既定でチェックを省略します。
-- **成功時は出力を省略。** 既定で成功時の出力を抑えるため、セッション内で失敗を見つけやすくなります。
-- **変更に合ったチェックを実行。** パスや拡張子で絞り込めます。たとえば、Markdown だけを変更した場合は Markdown のリントを実行し、TypeScript のチェックを省略できます。
-- **失敗の報告を簡潔に。** コンパクト出力はエラーやアサーションなどの重要な行を残します。エージェントはチェックを再実行せずに、保存済みログから詳細を取得できます。
+Latch は編集やターンの前後で、Git から見えるファイルを比較します。作業ツリーに以前から未コミットの変更があっても、内容が変わらない編集や読み取り専用のターンでは、既定でチェックを省略します。パスや拡張子で絞り込むこともできます。たとえば、Markdown だけを変更した場合は Markdown のリントを実行し、TypeScript のチェックを省略できます。
+
+既定で成功時の出力を抑えるため、セッション内で失敗を見つけやすくなります。コンパクト出力はエラーやアサーションなどの重要な行を残します。エージェントはチェックを再実行せずに、保存済みログから詳細を取得できます。
 
 ## プラグインをインストールする
 
@@ -125,11 +123,29 @@ Agent Canvas で **Customize → Plugins → Add plugin** を開き、ソース�
 
 OpenHands CLI を使う場合は、[スタンドアロンの Latch バイナリをインストール](https://barakchamo.github.io/latch/docs/cli/#install-the-cli)し、Git プロジェクトで `latch install openhands` を実行します。
 
+### Cursor
+
+編集後とターン終了時の両方でチェックするには、Latch v0.1.9 以降をインストールし、プロジェクトで `latch install cursor` を実行してから、新しい Cursor の対話セッションを開きます。[Cursor のインストールとフィードバック](https://barakchamo.github.io/latch/docs/plugins/#cursor)
+
+### Gemini CLI
+
+```sh
+gemini extensions install https://github.com/BarakChamo/latch
+```
+
+### Google Antigravity
+
+```sh
+agy plugin install https://github.com/BarakChamo/latch/tree/main/plugins/antigravity
+```
+
+Antigravity のコマンドは、**CLI、App、スタンドアロン IDE** に Latch をインストールします。どちらの連携も、インストール後にプロジェクトで新しいローカルセッションを開いてください。[Gemini CLI と Antigravity のセットアップ](https://barakchamo.github.io/latch/docs/plugins/#gemini-cli-and-antigravity)
+
 [プラグインの管理](https://barakchamo.github.io/latch/docs/plugins/)
 
 ## 最初のチェックを実行する
 
-**Latch は、どの言語のプロジェクトでも既存のコマンドを実行できます。** `package.json` に `hook:turnend` を定義するか、パッケージ化された uv プロジェクトで `hook-turnend` をコンソールスクリプトとして定義すれば、`latch.json` は省略できます。他のコマンドは `latch.json` に追加します。
+Latch は、どの言語のプロジェクトでも既存のコマンドを実行できます。`package.json` に `hook:turnend` を定義するか、パッケージ化された uv プロジェクトで `hook-turnend` をコンソールスクリプトとして定義すれば、`latch.json` は省略できます。他のコマンドは `latch.json` に追加します。
 [スクリプト名と自動検出](docs/usage.md#package-script-discovery)
 
 ### チェックを設定する
@@ -200,15 +216,36 @@ Latch v0.5.0 以降では、エージェントが作業を始める前からあ�
 
 前回の実行、現在のターン、または `latch baseline` で保存した基準と比較することもできます。[新しい失敗だけを報告する](https://barakchamo.github.io/latch/docs/configuration/#report-only-new-failures)
 
+### モノレポ
+
+Latch v0.2.0 以降では、各パッケージが独自の `latch.json` にチェックを置けます。ルートのファイルには、それを許可するフォルダーを列挙します。
+
+```json
+{
+  "nested": ["packages/*", "apps/*"],
+  "hooks": { "turn_end": { "commands": "npm run lint" } }
+}
+```
+
+そのフォルダー内のファイルが変更されると、Latch はそのフォルダーのチェックも、そのフォルダー内で実行します。エージェントが変更していないパッケージでは何も実行しません。リストにない `latch.json` は実行されません。
+
+[実行できるモノレポの例](examples/monorepo/) · [入れ子の設定](https://barakchamo.github.io/latch/docs/configuration/#nested-configs)
+
 ### 失敗に対処する機会をエージェントに与える
 
-Latch v0.1.3 以降では、`latch.json` のトップレベルに `"turn_end_feedback": "continue_once"` を設定できます。対応するエージェントにターン終了時の失敗報告が自動で届き、一度だけ応答する機会が与えられます。追加メッセージは不要です。v0.2.0 以降では、エージェントが再び停止したときに Latch が一度だけ再チェックして結果を報告します。Grok Build でこのオプションを使うには、Latch v0.1.4 以降が必要です。
+Latch v0.1.3 以降では、`latch.json` のトップレベルに `"turn_end_feedback": "continue_once"` を設定できます。対応するエージェントにターン終了時の失敗報告が自動で届き、一度だけ応答する機会が与えられます。追加メッセージは不要です。v0.2.0 以降では、エージェントが再び停止したときに Latch が一度だけ再チェックして結果を報告します（OpenCode と Pi を除く）。Grok Build でこのオプションを使うには、Latch v0.1.4 以降が必要です。
 
 [対応するエージェントと失敗報告の受け取り方](docs/usage.md#act-on-a-turn-end-failure)
 
 ## スタンドアロン CLI をインストールする
 
-[環境に合った Latch をダウンロード](https://barakchamo.github.io/latch/docs/cli/#install-the-cli)します。アーカイブを展開し、`latch` を `PATH` が通っているディレクトリに置きます。`latch --version` を実行してインストールを確認してください。
+Node.js 18 以降があれば、npm でインストールできます。
+
+```sh
+npm install -g latch-hooks
+```
+
+または、[環境に合った Latch をダウンロード](https://barakchamo.github.io/latch/docs/cli/#install-the-cli)します。アーカイブを展開し、`latch` を `PATH` が通っているディレクトリに置きます。`latch --version` を実行してインストールを確認してください。
 
 ## 互換性
 
@@ -219,12 +256,15 @@ Latch v0.1.3 以降では、`latch.json` のトップレベルに `"turn_end_fee
 | Codex | 同じターン | 次のプロンプト | Latch CLI または CI |
 | Claude Code | 同じターン | 次のプロンプト | 単一リポジトリで確認済み |
 | GitHub Copilot CLI | 同じターン | 次のプロンプト | リポジトリのフック · 未検証 |
+| Cursor CLI | 同じターン | ワークスペースのフック · フィードバックは要有効化 | 未検証 |
 | OpenCode v1 と v2 | 同じターン | 次のプロンプト | 未検証 |
 | Pi | 同じターン | 次のモデルリクエスト | 未検証 |
 | OpenHands CLI と SDK | 次のプロンプト | 次のプロンプト | ワークスペースのフック · 未検証 |
 | OpenHands Agent Canvas | — | オプションの有効化時に確認済み | 未検証 |
 | Kimi Code CLI | — | 次のプロンプト | 未検証 |
 | Grok Build 1.0.92 | 同じターン | モデルへの通知なし | 未検証 |
+| Gemini CLI | 同じターン | 次のプロンプト | 未検証 |
+| Antigravity CLI、App、IDE | 同じターン | 次のプロンプト | ローカルプラグインは利用不可 |
 
 「次のプロンプト」は、同じプロジェクトの同じセッションに送る次のメッセージです。Kimi 2.7.2 は対話セッションと ACP セッションで `continue_once` に対応しています。`kimi -p` では `report` を使用します。
 

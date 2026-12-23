@@ -7,8 +7,8 @@ Use `after_edit` for fast checks after a file edit and `turn_end` for broader
 checks after an agent turn. By default, Latch runs them when the workspace
 changes and stays quiet when they pass.
 
-**Choose how the agent receives a turn-end failure** with the top-level
-`turn_end_feedback` setting in `latch.json`.
+The top-level `turn_end_feedback` setting in `latch.json` controls how the agent
+receives a turn-end failure.
 
 | Value | What happens after a failed check |
 | --- | --- |
@@ -44,12 +44,15 @@ These are local integrations. See [Cloud sessions](/docs/cloud) for hosted setup
 | Codex | `apply_patch` |
 | Claude Code | `Edit`, `Write`, `MultiEdit`, `NotebookEdit` |
 | GitHub Copilot CLI | `create`, `edit`, `str_replace_editor`, `apply_patch` |
+| Cursor CLI | `Write`, `Edit`, `MultiEdit`, `StrReplace`, `ApplyPatch`, `EditNotebook` |
 | OpenCode v1 | `edit`, `write`, `apply_patch` |
 | OpenCode v2 | `edit`, `write`, `patch` |
 | Pi | `edit`, `write` |
 | OpenHands CLI | `file_editor` write operations |
 | Kimi Code CLI | Use `turn_end` for automatic checks. |
 | Grok Build | `write`, `search_replace`, and patch tools |
+| Gemini CLI | `write_file`, `replace` |
+| Antigravity | `write_to_file`, `replace_file_content`, `multi_replace_file_content`, and other file-writing and patch tools |
 
 ## Where reports appear
 
@@ -62,11 +65,14 @@ prompt” means your next message in the same session and project. See
 | Codex | Same turn | Next prompt |
 | Claude Code | Same turn | Next prompt |
 | GitHub Copilot CLI | Same turn | Next prompt |
+| Cursor CLI | Same turn | Hook stderr. [Opt-in follow-up](#cursor-feedback) |
 | OpenCode v1 and v2 | Same turn | Next prompt |
 | Pi | Same turn | Next model request |
 | OpenHands CLI and SDK | Next prompt | Next prompt |
 | Kimi Code 2.7.2 | — | Next prompt |
 | Grok Build 1.0.92 | Same turn | No model feedback |
+| Gemini CLI | Same turn | Next prompt |
+| Antigravity CLI, App, and IDE | Same turn | Next prompt |
 
 ### When nothing is reported
 

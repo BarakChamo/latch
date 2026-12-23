@@ -21,8 +21,7 @@
 
 我们写代码时，IDE 会不断提供反馈。语法高亮让改动更易阅读，保存时的 lint 和格式化能及早发现问题，类型检查则能发现改动是否影响了其他代码。Latch 为编程智能体提供同样的反馈。
 
-- **自动运行检查。** 在受支持的编辑之后，或在工作树发生变化的一轮对话结束时，运行环境的钩子会启动检查。智能体无需记住何时要运行哪些命令。
-- **让上下文聚焦于问题。** 检查通过时默认不输出。检查失败时，Latch 提供可用于定位和修复问题的诊断信息。
+在受支持的编辑之后，或在工作树发生变化的一轮对话结束时，运行环境的钩子会启动检查，智能体无需记住何时要运行哪些命令。检查通过时默认不输出。检查失败时，Latch 提供可用于定位和修复问题的诊断信息。
 
 ## 快速上手
 
@@ -43,13 +42,12 @@
 
 | 事件 | 何时运行检查 |
 | --- | --- |
-| `after_edit` | 受支持的文件编辑工具更改工作树后。适合 lint 等快速检查。 |
+| `after_edit` | 受支持的文件编辑更改工作树后。在 Claude Code、Codex、Copilot CLI、OpenCode、Pi 和 Antigravity 中，更改了工作树的 shell 命令也会触发。适合 lint 等快速检查。 |
 | `turn_end` | 智能体结束一轮更改了工作树的对话时。也能检测 shell 命令造成的修改，适合运行测试。 |
 
-- **没有实际改动就跳过。** Latch 比较编辑或一轮对话前后 Git 能看到的文件。即使工作树原本已有未提交的改动，无实际修改的编辑和只读对话也默认跳过检查。
-- **通过时保持安静。** 成功默认不输出，失败信息在会话中更容易被发现。
-- **只运行与改动相关的检查。** 按路径或扩展名筛选。例如，只改 Markdown 时可运行 Markdown lint，并跳过 TypeScript 检查。
-- **让失败报告简短易读。** 精简输出保留错误和断言等关键行。智能体可从保存的日志查看详情，无需重新运行检查。
+Latch 比较编辑或一轮对话前后 Git 能看到的文件。即使工作树原本已有未提交的改动，无实际修改的编辑和只读对话也默认跳过检查。你还可以按路径或扩展名筛选。例如，只改 Markdown 时可运行 Markdown lint，并跳过 TypeScript 检查。
+
+检查通过时默认不输出，失败信息在会话中更容易被发现。精简输出保留错误和断言等关键行。智能体可从保存的日志查看详情，无需重新运行检查。
 
 ## 安装插件
 
@@ -125,11 +123,29 @@ grok plugin install BarakChamo/latch --trust
 
 如果使用 OpenHands CLI，请[安装 Latch 独立二进制文件](https://barakchamo.github.io/latch/docs/cli/#install-the-cli)，并在 Git 项目中运行 `latch install openhands`。
 
+### Cursor
+
+如需在编辑后和一轮对话结束时都运行检查，请安装 Latch v0.1.9 或更高版本，在项目中运行 `latch install cursor`，然后打开新的 Cursor 交互式会话。[Cursor 安装与反馈](https://barakchamo.github.io/latch/docs/plugins/#cursor)
+
+### Gemini CLI
+
+```sh
+gemini extensions install https://github.com/BarakChamo/latch
+```
+
+### Google Antigravity
+
+```sh
+agy plugin install https://github.com/BarakChamo/latch/tree/main/plugins/antigravity
+```
+
+Antigravity 的安装命令适用于 **CLI、App 和独立 IDE**。安装任一集成后，请在项目中打开新的本地会话。[Gemini CLI 和 Antigravity 安装说明](https://barakchamo.github.io/latch/docs/plugins/#gemini-cli-and-antigravity)
+
 [管理插件](https://barakchamo.github.io/latch/docs/plugins/)
 
 ## 运行第一次检查
 
-**无论项目使用什么语言，Latch 都能运行项目命令。** 如果在 `package.json` 中定义了 `hook:turnend`，或在已打包的 uv 项目中定义了名为 `hook-turnend` 的控制台脚本，则无需创建 `latch.json`。其他命令可添加到 `latch.json`。
+无论项目使用什么语言，Latch 都能运行项目命令。如果在 `package.json` 中定义了 `hook:turnend`，或在已打包的 uv 项目中定义了名为 `hook-turnend` 的控制台脚本，则无需创建 `latch.json`。其他命令可添加到 `latch.json`。
 [脚本命名及自动发现](docs/usage.md#package-script-discovery)
 
 ### 配置检查
@@ -200,15 +216,36 @@ Saved log: …/r-kgMl3D6EnjseUc7Nal1Wgf8Z.log
 
 你也可以与上一次运行、当前轮次或用 `latch baseline` 保存的基准进行比较。[只报告新的失败](https://barakchamo.github.io/latch/docs/configuration/#report-only-new-failures)
 
+### Monorepo
+
+使用 Latch v0.2.0 或更高版本时，各个包可以在自己的 `latch.json` 中保存检查。根目录的文件列出允许这样做的文件夹。
+
+```json
+{
+  "nested": ["packages/*", "apps/*"],
+  "hooks": { "turn_end": { "commands": "npm run lint" } }
+}
+```
+
+当其中某个文件夹内的文件发生修改时，Latch 还会在该文件夹内运行它自己的检查。智能体没有改动的包不会运行任何检查。不在列表中的 `latch.json` 永远不会运行。
+
+[可运行的 monorepo 示例](examples/monorepo/) · [嵌套配置](https://barakchamo.github.io/latch/docs/configuration/#nested-configs)
+
 ### 让智能体有机会处理失败
 
-使用 Latch v0.1.3 或更高版本时，可在 `latch.json` 的顶层设置 `"turn_end_feedback": "continue_once"`。在受支持的运行环境中，Latch 会自动传递轮末检查的失败报告，给智能体一次响应机会。你无需再发送消息。自 v0.2.0 起，智能体再次停止时，Latch 会重新检查一次并报告结果。Grok Build 使用此选项需要 Latch v0.1.4 或更高版本。
+使用 Latch v0.1.3 或更高版本时，可在 `latch.json` 的顶层设置 `"turn_end_feedback": "continue_once"`。在受支持的运行环境中，Latch 会自动传递轮末检查的失败报告，给智能体一次响应机会。你无需再发送消息。自 v0.2.0 起，智能体再次停止时，Latch 会重新检查一次并报告结果，OpenCode 和 Pi 除外。Grok Build 使用此选项需要 Latch v0.1.4 或更高版本。
 
 [支持的智能体及其接收失败信息的方式](docs/usage.md#act-on-a-turn-end-failure)
 
 ## 安装独立 CLI
 
-[下载适合当前平台的 Latch](https://barakchamo.github.io/latch/docs/cli/#install-the-cli)。解压后将 `latch` 放到 `PATH` 中的目录，再运行 `latch --version` 确认安装成功。
+如已安装 Node.js 18 或更高版本，可通过 npm 安装。
+
+```sh
+npm install -g latch-hooks
+```
+
+也可以[下载适合当前平台的 Latch](https://barakchamo.github.io/latch/docs/cli/#install-the-cli)。解压后将 `latch` 放到 `PATH` 中的目录，再运行 `latch --version` 确认安装成功。
 
 ## 兼容性
 
@@ -219,12 +256,15 @@ Saved log: …/r-kgMl3D6EnjseUc7Nal1Wgf8Z.log
 | Codex | 同一轮 | 下一条提示 | Latch CLI 或 CI |
 | Claude Code | 同一轮 | 下一条提示 | 单仓库会话已验证 |
 | GitHub Copilot CLI | 同一轮 | 下一条提示 | 仓库钩子，尚未验证 |
+| Cursor CLI | 同一轮 | 工作区钩子，反馈需手动启用 | 尚未验证 |
 | OpenCode v1 和 v2 | 同一轮 | 下一条提示 | 尚未验证 |
 | Pi | 同一轮 | 下一次模型请求 | 尚未验证 |
 | OpenHands CLI 和 SDK | 下一条提示 | 下一条提示 | 工作区钩子，尚未验证 |
 | OpenHands Agent Canvas | — | 手动启用后已验证 | 尚未验证 |
 | Kimi Code CLI | — | 下一条提示 | 尚未验证 |
 | Grok Build 1.0.92 | 同一轮 | 模型收不到反馈 | 尚未验证 |
+| Gemini CLI | 同一轮 | 下一条提示 | 尚未验证 |
+| Antigravity CLI、App 和 IDE | 同一轮 | 下一条提示 | 无法使用本地插件 |
 
 「下一条提示」指你在同一会话、同一项目中发送的下一条消息。Kimi 2.7.2 在交互式会话和 ACP 会话中支持 `continue_once`。使用 `kimi -p` 时，请选择 `report`。
 

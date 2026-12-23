@@ -9,10 +9,10 @@ also runs the Rust test suite.
 Choose the **Actions** environment for a Copilot session on this
 repository. The `copilot-setup-steps` job builds the branch's Latch
 binary and installs it under the checkout's ignored `target/` directory.
-This lets the setup process and hook runner use the same binary even
-when their home directories differ. GitHub
-reads `.github/hooks/latch.json` from the default branch. The hook
-wrapper uses that binary once setup has installed it. For local
+Once setup has installed it, the hook wrapper uses that binary, even when
+the setup process and hook runner have different home directories.
+
+GitHub reads `.github/hooks/latch.json` from the default branch. For local
 Copilot CLI sessions, use the Latch plugin and skip the hosted setup step.
 
 To verify the setup, open a disposable Copilot session, make one

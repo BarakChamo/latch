@@ -21,8 +21,7 @@
 
 사람이 코드를 작성할 때 IDE는 작업 중에 피드백을 제공합니다. 구문 강조로 변경 내용을 읽기 쉬워지고, 저장할 때 린트와 포매팅을 실행하면 문제를 일찍 발견할 수 있습니다. 타입 검사를 하면 변경이 다른 코드에 미치는 영향도 알 수 있습니다. Latch는 코딩 에이전트에 같은 피드백을 제공합니다.
 
-- **검사를 자동으로 실행합니다.** 지원되는 편집 직후나 작업 트리가 변경된 턴이 끝날 때, 실행 환경의 훅이 검사를 시작합니다. 에이전트가 어떤 검사를 언제 실행할지 기억할 필요가 없습니다.
-- **컨텍스트에는 문제 해결에 필요한 정보만 담습니다.** 검사가 통과하면 기본적으로 출력하지 않습니다. 실패하면 에이전트가 조치하는 데 필요한 진단을 전달합니다.
+지원되는 편집 직후나 작업 트리가 변경된 턴이 끝날 때, 실행 환경의 훅이 검사를 시작합니다. 에이전트가 어떤 검사를 언제 실행할지 기억할 필요가 없습니다. 검사가 통과하면 기본적으로 출력하지 않습니다. 실패하면 에이전트가 조치하는 데 필요한 진단을 전달합니다.
 
 ## 시작하기
 
@@ -43,13 +42,12 @@ Latch를 사용하면 편집 직후 린트 오류를 확인하거나 턴 종료 
 
 | 이벤트 | 검사 실행 시점 |
 | --- | --- |
-| `after_edit` | 지원되는 파일 편집 도구가 작업 트리를 변경한 직후입니다. 린트처럼 빠른 검사에 적합합니다. |
+| `after_edit` | 지원되는 파일 편집이 작업 트리를 변경한 직후입니다. Claude Code, Codex, Copilot CLI, OpenCode, Pi, Antigravity에서는 작업 트리를 변경한 셸 명령도 포함됩니다. 린트처럼 빠른 검사에 적합합니다. |
 | `turn_end` | 작업 트리를 변경한 턴이 끝날 때입니다. 셸 명령으로 바뀐 파일도 감지하므로 테스트 실행에 적합합니다. |
 
-- **실제 변경이 없으면 건너뜁니다.** Latch는 편집이나 턴 전후에 Git에서 볼 수 있는 파일을 비교합니다. 작업 트리에 이미 커밋되지 않은 변경이 있어도, 실제 내용이 바뀌지 않은 편집과 읽기 전용 턴은 기본적으로 검사를 건너뜁니다.
-- **성공한 검사는 조용히 처리합니다.** 기본적으로 성공 시 출력하지 않아 에이전트 세션에서 실패를 쉽게 찾을 수 있습니다.
-- **변경에 맞는 검사만 실행합니다.** 경로나 확장자로 필터링할 수 있습니다. Markdown만 바뀌었을 때 Markdown 린트는 실행하고 TypeScript 검사는 건너뛸 수 있습니다.
-- **실패 보고서를 간결하게 유지합니다.** 간결한 출력에는 오류나 어설션처럼 유용한 줄이 남습니다. 에이전트는 검사를 다시 실행하지 않고도 저장된 로그에서 자세한 내용을 확인할 수 있습니다.
+Latch는 편집이나 턴 전후에 Git에서 볼 수 있는 파일을 비교합니다. 작업 트리에 이미 커밋되지 않은 변경이 있어도, 실제 내용이 바뀌지 않은 편집과 읽기 전용 턴은 기본적으로 검사를 건너뜁니다. 경로나 확장자로 필터링할 수도 있습니다. 예를 들어 Markdown만 바뀌었을 때 Markdown 린트는 실행하고 TypeScript 검사는 건너뛸 수 있습니다.
+
+검사가 통과하면 기본적으로 출력하지 않아 에이전트 세션에서 실패를 쉽게 찾을 수 있습니다. 간결한 출력에는 오류나 어설션처럼 유용한 줄이 남습니다. 에이전트는 검사를 다시 실행하지 않고도 저장된 로그에서 자세한 내용을 확인할 수 있습니다.
 
 ## 플러그인 설치
 
@@ -125,11 +123,29 @@ Agent Canvas에서 **Customize → Plugins → Add plugin**으로 이동합니�
 
 OpenHands CLI를 사용하는 경우 [독립형 Latch 바이너리를 설치](https://barakchamo.github.io/latch/docs/cli/#install-the-cli)하고 Git 프로젝트에서 `latch install openhands`를 실행하세요.
 
+### Cursor
+
+편집 후와 턴 종료 시 모두 검사하려면 Latch v0.1.9 이상을 설치하고 프로젝트에서 `latch install cursor`를 실행한 뒤 새 Cursor 대화형 세션을 여세요. [Cursor 설치 및 피드백](https://barakchamo.github.io/latch/docs/plugins/#cursor)
+
+### Gemini CLI
+
+```sh
+gemini extensions install https://github.com/BarakChamo/latch
+```
+
+### Google Antigravity
+
+```sh
+agy plugin install https://github.com/BarakChamo/latch/tree/main/plugins/antigravity
+```
+
+Antigravity 명령은 **CLI, App, 독립형 IDE**에 Latch를 설치합니다. 둘 중 어느 연동이든 설치한 뒤에는 프로젝트에서 새 로컬 세션을 여세요. [Gemini CLI 및 Antigravity 설정](https://barakchamo.github.io/latch/docs/plugins/#gemini-cli-and-antigravity)
+
 [플러그인 관리](https://barakchamo.github.io/latch/docs/plugins/)
 
 ## 첫 검사 실행
 
-**Latch는 어떤 언어의 프로젝트 명령이든 실행할 수 있습니다.** `package.json`에 `hook:turnend`를 정의하거나, 패키징된 uv 프로젝트에서 `hook-turnend`를 콘솔 스크립트로 정의하면 `latch.json`을 생략할 수 있습니다. 다른 명령은 `latch.json`에 추가하세요.
+Latch는 어떤 언어의 프로젝트 명령이든 실행할 수 있습니다. `package.json`에 `hook:turnend`를 정의하거나, 패키징된 uv 프로젝트에서 `hook-turnend`를 콘솔 스크립트로 정의하면 `latch.json`을 생략할 수 있습니다. 다른 명령은 `latch.json`에 추가하세요.
 [스크립트 이름과 자동 검색](docs/usage.md#package-script-discovery)
 
 ### 검사 설정
@@ -200,15 +216,36 @@ Latch v0.5.0 이상에서는 에이전트가 작업을 시작하기 전부터 �
 
 이전 실행, 현재 턴 또는 `latch baseline`으로 저장한 기준과 비교할 수도 있습니다. [새로운 실패만 보고하기](https://barakchamo.github.io/latch/docs/configuration/#report-only-new-failures)
 
+### 모노레포
+
+Latch v0.2.0 이상에서는 각 패키지가 자체 `latch.json`에 검사를 둘 수 있습니다. 루트 파일에는 이를 허용할 폴더를 나열합니다.
+
+```json
+{
+  "nested": ["packages/*", "apps/*"],
+  "hooks": { "turn_end": { "commands": "npm run lint" } }
+}
+```
+
+이 폴더 안의 파일이 변경되면 Latch는 해당 폴더의 검사도 그 폴더 안에서 실행합니다. 에이전트가 건드리지 않은 패키지에서는 아무것도 실행하지 않습니다. 목록에 없는 `latch.json`은 실행되지 않습니다.
+
+[실행 가능한 모노레포 예제](examples/monorepo/) · [중첩 설정](https://barakchamo.github.io/latch/docs/configuration/#nested-configs)
+
 ### 에이전트가 실패에 대응할 기회 주기
 
-Latch v0.1.3 이상에서는 `latch.json` 최상위에 `"turn_end_feedback": "continue_once"`를 설정할 수 있습니다. 지원되는 에이전트에 턴 종료 시의 실패 보고서를 자동으로 전달해 한 번 대응할 기회를 줍니다. 사용자가 메시지를 다시 보낼 필요가 없습니다. v0.2.0부터는 에이전트가 다시 멈출 때 Latch가 검사를 한 번 다시 실행하고 결과를 보고합니다. Grok Build에서 이 옵션을 사용하려면 Latch v0.1.4 이상이 필요합니다.
+Latch v0.1.3 이상에서는 `latch.json` 최상위에 `"turn_end_feedback": "continue_once"`를 설정할 수 있습니다. 지원되는 에이전트에 턴 종료 시의 실패 보고서를 자동으로 전달해 한 번 대응할 기회를 줍니다. 사용자가 메시지를 다시 보낼 필요가 없습니다. v0.2.0부터는 에이전트가 다시 멈출 때 Latch가 검사를 한 번 다시 실행하고 결과를 보고합니다. OpenCode와 Pi는 예외입니다. Grok Build에서 이 옵션을 사용하려면 Latch v0.1.4 이상이 필요합니다.
 
 [지원되는 에이전트와 실패 보고서 전달 방식](docs/usage.md#act-on-a-turn-end-failure)
 
 ## 독립형 CLI 설치
 
-[플랫폼에 맞는 Latch를 다운로드](https://barakchamo.github.io/latch/docs/cli/#install-the-cli)합니다. 압축을 풀고 `latch`를 `PATH`에 포함된 디렉터리에 둡니다. `latch --version`을 실행해 설치를 확인하세요.
+Node.js 18 이상이 있다면 npm으로 설치할 수 있습니다.
+
+```sh
+npm install -g latch-hooks
+```
+
+또는 [플랫폼에 맞는 Latch를 다운로드](https://barakchamo.github.io/latch/docs/cli/#install-the-cli)합니다. 압축을 풀고 `latch`를 `PATH`에 포함된 디렉터리에 둡니다. `latch --version`을 실행해 설치를 확인하세요.
 
 ## 호환성
 
@@ -219,12 +256,15 @@ Latch v0.1.3 이상에서는 `latch.json` 최상위에 `"turn_end_feedback": "co
 | Codex | 같은 턴 | 다음 프롬프트 | Latch CLI 또는 CI |
 | Claude Code | 같은 턴 | 다음 프롬프트 | 단일 저장소에서 검증 |
 | GitHub Copilot CLI | 같은 턴 | 다음 프롬프트 | 저장소 훅 · 미검증 |
+| Cursor CLI | 같은 턴 | 작업 공간 훅 · 피드백은 별도 활성화 | 미검증 |
 | OpenCode v1 및 v2 | 같은 턴 | 다음 프롬프트 | 미검증 |
 | Pi | 같은 턴 | 다음 모델 요청 | 미검증 |
 | OpenHands CLI 및 SDK | 다음 프롬프트 | 다음 프롬프트 | 작업 공간 훅 · 미검증 |
 | OpenHands Agent Canvas | — | 옵션 활성화 시 검증 | 미검증 |
 | Kimi Code CLI | — | 다음 프롬프트 | 미검증 |
 | Grok Build 1.0.92 | 같은 턴 | 모델에 전달되지 않음 | 미검증 |
+| Gemini CLI | 같은 턴 | 다음 프롬프트 | 미검증 |
+| Antigravity CLI, App 및 IDE | 같은 턴 | 다음 프롬프트 | 로컬 플러그인 사용 불가 |
 
 ‘다음 프롬프트’는 같은 세션과 프로젝트에서 보내는 다음 메시지입니다. Kimi 2.7.2는 대화형 세션과 ACP 세션에서 `continue_once`를 지원합니다. `kimi -p`에서는 `report`를 사용하세요.
 

@@ -21,8 +21,7 @@
 
 Cuando escribimos código, el IDE nos da feedback sobre la marcha. El resaltado de sintaxis facilita la lectura de los cambios, el linter y el formateador al guardar ayudan a detectar problemas pronto, y la comprobación de tipos revela si un cambio rompe código en otro sitio. Latch les da ese mismo feedback a los agentes de programación.
 
-- **Ejecuta las comprobaciones automáticamente.** Los hooks del entorno las ponen en marcha después de una edición compatible o al terminar un turno que modificó el árbol de trabajo. El agente no necesita recordar qué ejecutar ni cuándo.
-- **Dedica el contexto a los problemas que requieren atención.** Por defecto, las comprobaciones que pasan no generan salida. Si alguna falla, Latch muestra el diagnóstico que el agente necesita para actuar.
+Los hooks del entorno ejecutan tus comprobaciones después de una edición compatible o al terminar un turno que modificó el árbol de trabajo, así que el agente no necesita recordar qué ejecutar ni cuándo. Por defecto, las comprobaciones que pasan no generan salida. Si alguna falla, Latch muestra el diagnóstico que el agente necesita para actuar.
 
 ## Primeros pasos
 
@@ -43,13 +42,12 @@ Los plugins conectan los hooks nativos de cada entorno con dos eventos comunes d
 
 | Evento | Cuándo se ejecutan las comprobaciones |
 | --- | --- |
-| `after_edit` | Después de que una herramienta de edición compatible modifique el árbol de trabajo. Ideal para comprobaciones rápidas con un linter. |
+| `after_edit` | Después de que una edición compatible modifique el árbol de trabajo. En Claude Code, Codex, Copilot CLI, OpenCode, Pi y Antigravity también cuentan los comandos de shell que lo modifican. Ideal para comprobaciones rápidas con un linter. |
 | `turn_end` | Cuando el agente termina un turno que modificó el árbol de trabajo. También detecta cambios hechos desde la shell y es un buen momento para ejecutar pruebas. |
 
-- **Omite el trabajo sin cambios.** Latch compara los archivos visibles para Git antes y después de la edición o el turno. Por defecto, las ediciones que dejan el contenido igual y los turnos de solo lectura no activan las comprobaciones, aunque ya haya cambios sin confirmar en el árbol de trabajo.
-- **Mantén las comprobaciones exitosas en silencio.** Por defecto, el éxito no genera salida. Así los fallos se ven más fácilmente en la sesión.
-- **Ejecuta las comprobaciones que correspondan al cambio.** Filtra por ruta o extensión. Si solo cambia un archivo Markdown, puedes ejecutar su linter y omitir las comprobaciones de TypeScript.
-- **Mantén breves los informes de fallos.** La salida compacta conserva líneas útiles, como los errores y las aserciones. El agente puede consultar el registro guardado para obtener más detalles sin repetir la comprobación.
+Latch compara los archivos visibles para Git antes y después de la edición o el turno. Por defecto, las ediciones que dejan el contenido igual y los turnos de solo lectura no activan las comprobaciones, aunque ya haya cambios sin confirmar en el árbol de trabajo. También puedes filtrar por ruta o extensión. Si solo cambia un archivo Markdown, puedes ejecutar su linter y omitir las comprobaciones de TypeScript.
+
+Por defecto, las comprobaciones que pasan no generan salida, así que los fallos se ven más fácilmente en la sesión. Los informes compactos conservan líneas útiles, como los errores y las aserciones. El agente puede consultar el registro guardado para obtener más detalles sin repetir la comprobación.
 
 ## Instalar un plugin
 
@@ -125,11 +123,29 @@ En Agent Canvas, abre **Customize → Plugins → Add plugin**. Introduce `githu
 
 Para OpenHands CLI, [instala el binario independiente de Latch](https://barakchamo.github.io/latch/docs/cli/#install-the-cli) y ejecuta `latch install openhands` en tu proyecto Git.
 
+### Cursor
+
+Para comprobar tanto las ediciones como el final del turno, instala Latch v0.1.9 o posterior, ejecuta `latch install cursor` en tu proyecto y abre una sesión interactiva nueva de Cursor. [Instalación y feedback en Cursor](https://barakchamo.github.io/latch/docs/plugins/#cursor)
+
+### Gemini CLI
+
+```sh
+gemini extensions install https://github.com/BarakChamo/latch
+```
+
+### Google Antigravity
+
+```sh
+agy plugin install https://github.com/BarakChamo/latch/tree/main/plugins/antigravity
+```
+
+El comando de Antigravity instala Latch para la **CLI, la App y el IDE independiente**. Después de instalar cualquiera de las dos integraciones, abre una sesión local nueva en tu proyecto. [Configuración de Gemini CLI y Antigravity](https://barakchamo.github.io/latch/docs/plugins/#gemini-cli-and-antigravity)
+
 [Administrar plugins](https://barakchamo.github.io/latch/docs/plugins/)
 
 ## Ejecutar tu primera comprobación
 
-**Latch puede ejecutar comandos de proyectos en cualquier lenguaje.** Puedes prescindir de `latch.json` si defines `hook:turnend` en `package.json` o `hook-turnend` como script de consola en un proyecto uv empaquetado. Para cualquier otro comando, añádelo a `latch.json`.
+Latch puede ejecutar comandos de proyectos en cualquier lenguaje. Puedes prescindir de `latch.json` si defines `hook:turnend` en `package.json` o `hook-turnend` como script de consola en un proyecto uv empaquetado. Para cualquier otro comando, añádelo a `latch.json`.
 [Nombres y detección automática de scripts](docs/usage.md#package-script-discovery)
 
 ### Configurar comprobaciones
@@ -200,15 +216,36 @@ Con Latch v0.5.0 o posterior, los informes pueden omitir los fallos que ya exist
 
 También puedes comparar con la última ejecución, el turno actual o un punto de referencia guardado con `latch baseline`. [Informar solo de los fallos nuevos](https://barakchamo.github.io/latch/docs/configuration/#report-only-new-failures)
 
+### Monorepos
+
+Con Latch v0.2.0 o posterior, un paquete puede tener sus comprobaciones en su propio `latch.json`. El archivo de la raíz indica qué carpetas pueden hacerlo.
+
+```json
+{
+  "nested": ["packages/*", "apps/*"],
+  "hooks": { "turn_end": { "commands": "npm run lint" } }
+}
+```
+
+Cuando cambia un archivo dentro de una de esas carpetas, Latch también ejecuta las comprobaciones de esa carpeta, dentro de ella. En los paquetes que el agente no tocó no se ejecuta nada. Un `latch.json` fuera de la lista nunca se ejecuta.
+
+[Ejemplo ejecutable de monorepo](examples/monorepo/) · [Configuraciones anidadas](https://barakchamo.github.io/latch/docs/configuration/#nested-configs)
+
 ### Darle al agente una oportunidad de actuar ante un fallo
 
-Con Latch v0.1.3 o posterior, establece `"turn_end_feedback": "continue_once"` en el nivel superior de `latch.json`. En los entornos compatibles, el agente recibe automáticamente el informe de fallo al final del turno y tiene una oportunidad de responder. No hace falta que envíes otro mensaje. Desde la v0.2.0, cuando el agente vuelve a detenerse, Latch repite la comprobación una vez e informa del resultado. En Grok Build, esta opción requiere Latch v0.1.4 o posterior.
+Con Latch v0.1.3 o posterior, establece `"turn_end_feedback": "continue_once"` en el nivel superior de `latch.json`. En los entornos compatibles, el agente recibe automáticamente el informe de fallo al final del turno y tiene una oportunidad de responder. No hace falta que envíes otro mensaje. Desde la v0.2.0, cuando el agente vuelve a detenerse, Latch repite la comprobación una vez e informa del resultado, excepto en OpenCode y Pi. En Grok Build, esta opción requiere Latch v0.1.4 o posterior.
 
 [Agentes compatibles y cómo reciben los fallos](docs/usage.md#act-on-a-turn-end-failure)
 
 ## Instalar la CLI independiente
 
-[Descarga Latch para tu plataforma](https://barakchamo.github.io/latch/docs/cli/#install-the-cli). Descomprime el archivo y coloca `latch` en un directorio de tu `PATH`. Ejecuta `latch --version` para confirmar la instalación.
+Con Node.js 18 o posterior, instálala desde npm.
+
+```sh
+npm install -g latch-hooks
+```
+
+También puedes [descargar Latch para tu plataforma](https://barakchamo.github.io/latch/docs/cli/#install-the-cli). Descomprime el archivo y coloca `latch` en un directorio de tu `PATH`. Ejecuta `latch --version` para confirmar la instalación.
 
 ## Compatibilidad
 
@@ -219,12 +256,15 @@ Las columnas locales indican cuándo recibe el agente los fallos por defecto, sa
 | Codex | Mismo turno | Siguiente mensaje | CLI de Latch o CI |
 | Claude Code | Mismo turno | Siguiente mensaje | Verificado con un solo repositorio |
 | GitHub Copilot CLI | Mismo turno | Siguiente mensaje | Hooks del repositorio · sin verificar |
+| Cursor CLI | Mismo turno | Hooks del espacio de trabajo · hay que activar el feedback | Sin verificar |
 | OpenCode v1 y v2 | Mismo turno | Siguiente mensaje | Sin verificar |
 | Pi | Mismo turno | Siguiente solicitud al modelo | Sin verificar |
 | OpenHands CLI y SDK | Siguiente mensaje | Siguiente mensaje | Hooks del espacio de trabajo · sin verificar |
 | OpenHands Agent Canvas | — | Verificado al activar la opción | Sin verificar |
 | Kimi Code CLI | — | Siguiente mensaje | Sin verificar |
 | Grok Build 1.0.92 | Mismo turno | El modelo no recibe el fallo | Sin verificar |
+| Gemini CLI | Mismo turno | Siguiente mensaje | Sin verificar |
+| Antigravity CLI, App e IDE | Mismo turno | Siguiente mensaje | Plugins locales no disponibles |
 
 «Siguiente mensaje» significa el próximo mensaje que envíes en la misma sesión y proyecto. Kimi 2.7.2 admite `continue_once` en sesiones interactivas y ACP. Usa `report` con `kimi -p`.
 

@@ -20,9 +20,9 @@ the Latch archive prepares the matching OpenCode dependencies before
 registering the plugin. This first-time setup needs npm and network access.
 [OpenCode setup details](https://barakchamo.github.io/latch/docs/plugins/#opencode)
 
-Latch adds diagnostics to results from `edit`, `write`, and the native patch
-tool. By default, the model gets failed turn-end reports on the next prompt.
+Latch adds diagnostics to results from `edit`, `write`, the native patch tool,
+and `bash` commands that changed the workspace. By default, the model gets failed turn-end reports on the next prompt.
 With `continue_once`, OpenCode v2 gives the agent one chance to respond
 without another user message or an automatic recheck. The plugin exposes
-`setup_checks`, `run_turn_end`, and `search_output` through MCP.
+`latch_status`, `setup_checks`, `run_turn_end`, and `search_output` through MCP.
 [Quickstart](https://barakchamo.github.io/latch/docs/quickstart/)

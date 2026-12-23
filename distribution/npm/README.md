@@ -12,10 +12,13 @@ directly from a terminal or CI. [Quickstart and plugin setup](https://barakchamo
 
 ## Configuration
 
-Define `hook:afteredit` or `hook:turnend` in `package.json`, or
+Run `latch config init` in your project to create a `latch.json` with checks for
+the linters and tests it already uses. Add `--time` to `latch run turn_end` to
+see how long they take.
+
+You can also define `hook:afteredit` or `hook:turnend` in `package.json`, or
 `hook-afteredit` or `hook-turnend` under `[project.scripts]` in
-`pyproject.toml`. You can also define commands and defaults in
-`latch.json`.
+`pyproject.toml`.
 
 Copy the included `latch.schema.json` next to your project config and set
 `"$schema": "./latch.schema.json"` for editor completion and validation.

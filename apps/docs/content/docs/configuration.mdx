@@ -48,7 +48,7 @@ exists, the command leaves it in place.
 
 ### Let your agent set it up
 
-An agent can go further than the command. When you ask it to "set up Latch",
+An agent can do more than the command. When you ask it to "set up Latch",
 Latch v0.6.0 or later tells it to:
 
 - look for checks the command missed, such as in CI workflows and other languages
@@ -271,19 +271,18 @@ them. It is stored on your machine for this folder, not in the project. Run it
 again after you fix old failures, or an old failure that returns stays hidden.
 In a monorepo, run it inside each package that has its own `latch.json`.
 
-What to expect:
+With this setting:
 
-- **Hidden is never silent.** If a check still fails with nothing new, the report
-  is one line that says so. If something is new, the report links to a log with
-  everything.
-- **The first result is shown whole** when there is nothing to compare it with.
+- If a check still fails with nothing new, the report is one line that says so.
+  If something is new, the report links to a log with everything.
+- The first result is shown whole when there is nothing to compare it with.
   Save a baseline first to avoid that, above all with
   [`{changed_files}`](#check-only-the-changed-files), where each file has its
   own results and is new to Latch the first time it changes.
-- **A known failure does not count as a failed turn**, so it does not start a
+- A known failure does not count as a failed turn, so it does not start a
   `continue_once` follow-up. `on_failure: "stop"` still stops at it, so use
   `"collect"` with this setting.
-- **Timeouts and crashes always show**, as do direct `latch run` and
+- Timeouts and crashes always show, as do all failures in direct `latch run` and
   `run_turn_end` calls.
 
 ### How failures are compared
@@ -295,7 +294,7 @@ recorded output from about 50 tools and formats, including ESLint, Biome,
 Oxlint, TypeScript, Vitest, Jest, Bun, Ruff, mypy, Pyright, pytest, Cargo, Go,
 RSpec, PHPUnit, JUnit, and .NET.
 
-It is not exact:
+The comparison is not exact:
 
 - If a known message changes its wording, it appears as new. If only a number
   in it changes, it stays known.

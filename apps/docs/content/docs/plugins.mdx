@@ -3,9 +3,9 @@ title: Harness plugins
 description: Install and manage Latch in your harness, and run checks from chat.
 ---
 
-Plugins wire Latch into the agent’s lifecycle and expose tools in chat. Use
-the [quickstart](/docs/quickstart#install-a-plugin) to install one, then open a
-new session in your project.
+A plugin connects Latch to your agent’s hooks and adds tools you can ask for in
+chat. Use the [quickstart](/docs/quickstart#install-a-plugin) to install one,
+then open a new session in your project.
 
 | In chat | Ask for |
 | --- | --- |
@@ -120,8 +120,15 @@ the model see that report. [OpenCode plugin discovery](https://opencode.ai/docs/
 ### Offline setup
 
 The [standalone archive](/docs/cli#install-the-cli) includes the CLI and plugin
-sources. Extract it and keep the folder in place. For Pi, pass its
-`plugins/pi` directory to `pi install`.
+sources. Extract it and keep the folder in place. On macOS and Linux, run the
+installer from that folder with the name of your agent.
+
+```sh
+./install claude
+```
+
+It accepts `codex`, `claude`, `copilot`, `opencode`, `pi`, `openhands`, `kimi`,
+`cursor`, and `grok`. OpenCode v1 setup still downloads its dependencies from npm.
 
 ### Find or remove a plugin
 
@@ -240,10 +247,10 @@ gives the report to the next prompt. Use
 [`continue_once`](/docs/hooks#act-on-a-turn-end-failure) to give the agent one
 automatic chance to respond. Latch then rechecks once and reports the result.
 
-Local verification covers signed-in sessions in Antigravity CLI 1.6.3,
-App 2.34.0, and standalone IDE 2.8.0 on macOS. Gemini CLI 0.70.0 was tested
-against a scripted model endpoint. Managed Remote Agents cannot load
-locally installed plugins.
+We tested signed-in sessions in Antigravity CLI 1.6.3, App 2.34.0, and
+standalone IDE 2.8.0 on macOS. Gemini CLI 0.70.0 was tested against a scripted
+model endpoint. Managed Remote Agents cannot load locally installed plugins.
+
 Gemini CLI accepts Gemini API keys and Gemini Code Assist Enterprise sign-in.
 Google directs personal-account sign-in users to Antigravity.
 [Google’s Gemini CLI transition notice](https://github.com/google-gemini/gemini-cli/discussions/28017)
@@ -259,11 +266,12 @@ From your project, use the installed `latch` command to register workspace hooks
 | Devin CLI (preview) | Run `latch install devin --preview`. | The post-tool hook returns edit diagnostics. Failed turn reports go to the next prompt. |
 | Kiro CLI V3 (preview) | Run `latch install kiro --preview`. | The post-tool hook returns edit diagnostics. Failed turn reports go to the next prompt. |
 
-The preview adapters have automated hook protocol tests. Treat their
-feedback as provisional until verified in a session. Workspace installers write absolute local paths into harness
-configuration. Keep those entries local. To uninstall them, remove the
-hook entries whose command ends in `# latch-installed` and remove the
-`latch` MCP server entry.
+The preview adapters have automated hook protocol tests, but their feedback has
+not been verified in a session, so treat it as provisional.
+
+Workspace installers write absolute local paths into harness configuration, so
+keep those entries local. To uninstall them, remove the hook entries whose
+command ends in `# latch-installed` and the `latch` MCP server entry.
 
 ## Confirm a first run
 
@@ -338,6 +346,8 @@ output.
 | `latch hook copilot <event>` | Copilot CLI lifecycle hooks, such as `postToolUse` and `agentStop` |
 | `latch hook opencode` | The OpenCode plugin forwards prompt, edit, and idle events |
 | `latch hook pi` | The Pi extension forwards prompt, edit, and settlement events |
+| `latch hook gemini` | Gemini CLI lifecycle hooks |
+| `latch hook antigravity <event>` | Antigravity lifecycle hooks, such as `PostToolUse` and `Stop` |
 | `latch mcp` | Claude Code, OpenCode, and Pi expose the Latch tools |
 | `latch install <openhands\|cursor\|devin\|grok\|kiro> [--preview]` | Writes local hook and MCP configuration for the selected harness |
 | `latch hook <openhands\|kimi\|cursor\|devin\|grok\|kiro>` | Receives native lifecycle events for the selected harness |
