@@ -79,7 +79,8 @@ function writePlugin({ host, catalog, manifest }) {
   const target = join(output, "plugins", host);
   const hooks = host === "copilot" ? "hooks.json" : "hooks/hooks.json";
   const mcp = host === "cursor" ? "mcp.json" : ".mcp.json";
-  for (const path of [manifest, hooks, mcp, "bin/latch"]) {
+  const modules = (readJson(join(source, hooks)).modules ?? []).map((path) => join(dirname(hooks), path));
+  for (const path of [manifest, hooks, ...modules, mcp, "bin/latch"]) {
     const destination = join(target, path);
     mkdirSync(dirname(destination), { recursive: true });
     cpSync(join(source, path), destination);

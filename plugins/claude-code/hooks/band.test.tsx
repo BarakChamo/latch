@@ -89,6 +89,17 @@ test('an interrupted check is not still running, and does not leave an earlier p
   expect(await words(await mount($, { isWorking: false }))).toContain('tsc did not finish')
 })
 
+test('the end of a turn waits for a fresh record', async ($, on) => {
+  const run = { names: ['tsc'], started_unix_ms: NOW, expires_unix_ms: NOW + 60_000 }
+  let now = record({ running: { 12: run } })
+  const { clock } = await start($, on, () => now)
+  await mount($, { isWorking: true })
+  now = record({ checks: [check('tsc', 'passed')] })
+  expect(await words(await mount($))).toContain('running tsc')
+  await clock.advance(1_000)
+  expect(await words(await mount($))).toContain('1 check passed')
+})
+
 test('passing checks are counted, on every surface', async ($, on) => {
   await start($, on, () => record({ checks: [check('eslint', 'passed'), check('tsc', 'passed')], caught: 5, fixed: 4 }))
   for (const surface of ['terminal', 'desktop', 'vscode', 'mobile']) {
@@ -101,12 +112,14 @@ test('passing checks are counted, on every surface', async ($, on) => {
 })
 
 test('a failure is offered to the person only when the agent is idle', async ($, on) => {
-  const { seen } = await start($, on, () => record({ checks: [check('tsc', 'failed'), check('eslint', 'passed')], caught: 1 }))
+  const { clock, seen } = await start($, on, () => record({ checks: [check('tsc', 'failed'), check('eslint', 'passed')], caught: 1 }))
   const working = await mount($, { isWorking: true })
   expect(await words(working)).toContain('tsc failed, agent is fixing it')
   expect(await working.find({ type: 'Button', key: 'fix' })).toBeUndefined()
   await working.unmount()
 
+  await mount($)
+  await clock.advance(1_000)
   const idle = await mount($)
   expect(await words(idle)).toContain('tsc failed, waiting for you')
   await idle.press({ key: 'fix' })
@@ -133,6 +146,8 @@ test('a project without checks offers setup', async ($, on) => {
   expect(await words(ui)).toContain('no checks in this project')
   await ui.press({ key: 'setup' })
   expect(seen.prompts[0]).toContain('setup_checks')
+  const working = await mount($, { isWorking: true })
+  expect(await words(working)).toContain('setting up checks')
 })
 
 test('held and unreadable config are explained', async ($, on) => {

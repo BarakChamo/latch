@@ -51,6 +51,27 @@ In the interactive CLI (`2026.11.22-e9042b2`), the agent quoted a failure
 from a native edit check in the same turn. Use workspace setup for turn-end
 feedback. [Cursor feedback](/docs/hooks#cursor-feedback) · [Cursor Cloud](/docs/cloud#cursor)
 
+### The Latch line in Claude Code
+
+With Latch v0.6.0 or later, Claude Code shows one line above the prompt once
+Latch has something to report.
+
+| The line says | What it means |
+| --- | --- |
+| `running eslint, tsc 8s` | Checks are running. |
+| `2 checks passed` | The latest result of every check is a pass. |
+| `eslint failed, agent is fixing it` | A check failed while the agent is still working. |
+| `tsc failed, waiting for you` | A check failed and the agent has stopped. **Fix now** sends the failure to the agent as your next message, which starts a turn. |
+| `no new failures` | Checks fail only as they did before, under your [`failures` setting](/docs/configuration#report-only-new-failures). |
+| `tsc did not finish` | The check timed out, could not start, or was interrupted. |
+| `no checks in this project` | Nothing is checked. **Set up** asks the agent to add checks. |
+
+**Details** lists each check with its first error. `caught` and `fixed` count this
+session's checks that began to fail, and those that passed again.
+
+Run `/latch-band` to turn the line off or on in every project. The checks run either way.
+The line was tested with Claude Code 2.1.357. Older versions may not show it.
+
 ### Pi
 
 Use Pi 1.5.2 or later.
@@ -271,8 +292,9 @@ With Latch v0.5.0 or later, ask your agent to set up Latch.
 
 The agent calls `setup_checks`, which writes the same `latch.json` as
 [`latch config init`](/docs/configuration#create-a-config) and lists the checks
-it chose. It never replaces an existing `latch.json`, and it does not run or
-install anything. The checks run from your next prompt.
+it chose. It never replaces an existing `latch.json`. With Latch v0.6.0 or later,
+the agent then [times the checks and keeps the fast ones](/docs/configuration#let-your-agent-set-it-up).
+The checks run from your next prompt.
 
 ## Run checks from chat
 

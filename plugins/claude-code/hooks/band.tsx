@@ -52,7 +52,12 @@ const SETUP =
   "Set up Latch for this project. Use its setup_checks tool to find the project's checks and write latch.json, then tell me what it will run."
 
 /** What the band says, or nothing when Latch has nothing to report. */
-const describe = (activity: Activity, now: number, isWorking: boolean): Line | undefined => {
+const describe = (
+  activity: Activity,
+  now: number,
+  isWorking: boolean,
+  isSettingUp: boolean,
+): Line | undefined => {
   const { checks, notice } = activity
   // Esc and a harness time limit kill a hook before it can record that it ended.
   const started = Object.values(activity.running)
@@ -107,6 +112,9 @@ const describe = (activity: Activity, now: number, isWorking: boolean): Line | u
       isQuiet: true,
     }
   }
+  if (notice?.kind === 'no_checks' && isWorking && isSettingUp) {
+    return { mark: '◐', color: 'suggestion', text: 'setting up checks', short: 'setting up' }
+  }
   if (notice?.kind === 'no_checks') {
     return {
       mark: '!',
@@ -146,12 +154,17 @@ let activity: Activity | undefined
 let now = 0
 let isOpen = false
 let isHidden = false
+let isSettingUp = false
+let wasWorking = false
+// The record is up to a second old when a turn ends, so the line changes only after another read.
+let isStale = false
 
 const poll = async ($: EngineInterface) => {
   // No file yet, or none for this session, means there is nothing to say.
   const text = await recordPath($).then(path => $.fs.read(path)).catch(() => '')
   now = await $.clock.now()
-  const isChanged = text !== saved
+  const isChanged = text !== saved || isStale
+  isStale = false
   if (isChanged) {
     saved = text
     try {
@@ -177,6 +190,12 @@ export const register: Register = on => {
     return next(e)
   })
 
+  on('turn.complete', async ($, e, next) => {
+    isSettingUp = false
+    await poll($).catch(() => undefined)
+    return next(e)
+  })
+
   on('command.run', { command: COMMAND }, async $ => {
     isHidden = !isHidden
     await $.store.set(HIDDEN, isHidden)
@@ -189,9 +208,12 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'AbovePrompt' }, ($, e, next) => {
+    if (wasWorking && !e.props.isWorking) isStale = true
+    wasWorking = e.props.isWorking
+    const isWorking = wasWorking || isStale
     const line =
       activity && !isHidden && !e.props.hasSurvey
-        ? describe(activity, now, e.props.isWorking)
+        ? describe(activity, now, isWorking, isSettingUp)
         : undefined
     if (!activity || !line) return next(e)
 
@@ -199,7 +221,7 @@ export const register: Register = on => {
     const { checks, caught, fixed, notice } = activity
     const problem = notice?.kind === 'config_error' ? notice.text : undefined
     const hasDetails = line.mark !== '◐' && (checks.length > 0 || problem !== undefined)
-    const button = e.props.isWorking ? undefined : line.button
+    const button = isWorking ? undefined : line.button
     const counts = caught > 0 ? `caught ${caught} · fixed ${fixed}` : ''
 
     // The mark, the name, and each button with its brackets and a space between them.
@@ -228,7 +250,10 @@ export const register: Register = on => {
               key={button.key}
               label={button.label}
               variant="primary"
-              onPress={() => $.prompt.submit({ text: button.prompt, asUser: true })}
+              onPress={() => {
+                isSettingUp = button.key === 'setup'
+                return $.prompt.submit({ text: button.prompt, asUser: true })
+              }}
             />
           )}
           {hasDetails && (
