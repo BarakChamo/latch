@@ -105,6 +105,10 @@
         "parallel": {
           "type": ["boolean", "null"],
           "description": "Start this hook's commands together instead of in order. Reports keep the configured order, and on_failure does not apply. The built-in default is false."
+        },
+        "failures": {
+          "enum": ["all", "new_in_run", "new_in_turn", "new_in_session", "new_since_baseline", null],
+          "description": "Which failures automatic reports show: all, or only those that are new since the last run, this turn, this session, or the state saved with latch baseline. The built-in default is all."
         }
       }
     },

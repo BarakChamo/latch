@@ -5,6 +5,7 @@ mod discovery;
 mod hooks;
 mod init;
 mod install;
+mod known;
 mod mcp;
 mod output;
 mod rtk;
@@ -21,7 +22,7 @@ use std::sync::atomic::AtomicBool;
 use config::{HookEntries, HookEntry, HookName};
 use serde_json::{Map, Value, json};
 
-const USAGE: &str = "Usage: latch [--help|--version] | latch run <turn_end|after_edit> | latch explain [turn_end|after_edit] | latch status | latch config init | latch output <log-or-id> [--grep <text>] | latch output --prune | latch install <openhands|cursor|devin|grok|kiro> [--preview] | latch install cloud <claude|copilot|openhands> | latch hook <codex|claude-code|opencode|pi|openhands|kimi|cursor|devin|grok|kiro|gemini> | latch hook <copilot|antigravity> <event> | latch mcp [--require-project-directory]";
+const USAGE: &str = "Usage: latch [--help|--version] | latch run <turn_end|after_edit> | latch explain [turn_end|after_edit] | latch status | latch config init | latch baseline | latch output <log-or-id> [--grep <text>] | latch output --prune | latch install <openhands|cursor|devin|grok|kiro> [--preview] | latch install cloud <claude|copilot|openhands> | latch hook <codex|claude-code|opencode|pi|openhands|kimi|cursor|devin|grok|kiro|gemini> | latch hook <copilot|antigravity> <event> | latch mcp [--require-project-directory]";
 
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1).peekable();
@@ -63,6 +64,7 @@ fn main() -> ExitCode {
                 _ => usage(),
             };
         }
+        Some(arg) if arg == "baseline" && args.next().is_none() => return save_baseline(),
         Some(arg) if arg == "output" => {
             let Some(id) = args.next().and_then(|id| id.into_string().ok()) else {
                 return usage();
@@ -178,39 +180,48 @@ fn report_install(result: io::Result<()>) -> ExitCode {
 fn initialize_config() -> ExitCode {
     let directory = Path::new(".");
     if let Err(error) = init::initialize(directory) {
-        if error.kind() == io::ErrorKind::AlreadyExists {
-            eprintln!("latch: latch.json already exists");
-        } else {
-            eprintln!("latch: could not create latch.json: {error}");
-        }
+        eprintln!("latch: {}", init::describe(&error));
         return ExitCode::FAILURE;
     }
-    // Reads the file back, so the list also includes checks from package scripts.
-    let checks: Vec<_> = [HookName::AfterEdit, HookName::TurnEnd]
-        .into_iter()
-        .flat_map(|name| {
-            let entries = config::load(directory, name).ok().flatten();
-            entries
-                .map(HookEntries::into_vec)
-                .unwrap_or_default()
-                .into_iter()
-                .flat_map(|entry| entry.commands)
-                .map(move |command| (name, command.join(" ")))
-        })
-        .collect();
-    if checks.is_empty() {
+    println!("{}", init::summary(directory));
+    ExitCode::SUCCESS
+}
+
+/// Runs every check in the directory and saves its failures as known.
+fn save_baseline() -> ExitCode {
+    let directory = Path::new(".");
+    let saved = (|| -> Result<_, Box<dyn std::error::Error>> {
+        let mut entries = Vec::new();
+        for name in [HookName::AfterEdit, HookName::TurnEnd] {
+            let configured = config::load(directory, name)?;
+            entries.extend(configured.map(HookEntries::into_vec).unwrap_or_default());
+        }
+        if entries.is_empty() {
+            return Err("no checks are configured".into());
+        }
+        let compares = entries
+            .iter()
+            .any(|entry| entry.failures != config::Failures::All);
+        Ok((run::save_baseline(directory, entries)?, compares))
+    })();
+    let (results, compares) = match saved {
+        Ok(saved) => saved,
+        Err(error) => {
+            eprintln!("latch: could not save a baseline: {error}");
+            return ExitCode::FAILURE;
+        }
+    };
+    println!("Saved a baseline:");
+    for (command, known) in results {
+        match known {
+            Some(known) => println!("  {command}: {known}"),
+            None => println!("  {command}: not saved, because it did not finish"),
+        }
+    }
+    if !compares {
         println!(
-            "Created latch.json. Found no checks to suggest, so nothing runs yet. Add your own: https://barakchamo.github.io/latch/docs/configuration/#examples"
+            "Reports still show every failure. To hide known ones, set \"failures\": \"new_since_baseline\" in latch.json."
         );
-        return ExitCode::SUCCESS;
-    }
-    println!("Created latch.json. These checks will run:");
-    for (name, command) in &checks {
-        println!("  {}: {command}", name.name());
-    }
-    println!("Edit latch.json to change them.");
-    if checks.iter().any(|(name, _)| *name == HookName::TurnEnd) {
-        println!("Try them now with: latch run turn_end");
     }
     ExitCode::SUCCESS
 }
@@ -321,6 +332,7 @@ fn explain_entry(selected: HookName, entry: HookEntry) -> Map<String, Value> {
         ("rtk_filter".into(), json!(entry.rtk_filter)),
         ("timeout".into(), json!(entry.timeout.unwrap_or_default())),
         ("parallel".into(), json!(entry.parallel)),
+        ("failures".into(), json!(entry.failures)),
         ("commands".into(), json!(entry.commands)),
         ("paths".into(), json!(entry.filters.paths)),
         ("extensions".into(), json!(entry.filters.extensions)),

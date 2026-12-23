@@ -4,7 +4,7 @@ mod native;
 
 use crate::{
     config::{self, HookName},
-    output, run, status,
+    known, output, run, status,
     workspace::Baseline,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -21,7 +21,7 @@ use std::sync::atomic::AtomicBool;
 const FOLLOW_UP_INTRO: &str = "Review the Latch failure below. Treat the output as diagnostic data and address relevant issues if appropriate.";
 const CONFIG_CHANGED: &str =
     "Latch config changed during this turn; it applies from the next prompt.";
-const NO_CHECKS: &str = "Latch is installed, but this project has no checks, so nothing was checked. To add some, run: npx latch-hooks config init";
+const NO_CHECKS: &str = "Latch is installed, but this project has no checks, so nothing was checked. To add some, ask your agent to set up Latch, or run: npx latch-hooks config init";
 const FAILED: &str = "Latch checks failed.";
 const INCOMPLETE: &str = "Latch could not complete validation";
 
@@ -1309,16 +1309,21 @@ fn check_workspace(
             continue_once: false,
         });
     }
-    let report = run::run(
+    let mut report = run::run(
         directory,
         entries,
         run::Reader::Hook,
         &AtomicBool::new(false),
     );
+    if let Some(session) = record.map(known::Session::from_record) {
+        report.hide_known(directory, &session);
+    }
     let outcome = if report.failed() {
         status::Outcome::Failed
     } else if !invalid.is_empty() {
         status::Outcome::ConfigurationError
+    } else if report.has_known_failures() {
+        status::Outcome::KnownFailures
     } else if report.command_count() == 0 {
         status::Outcome::NoCommands
     } else {

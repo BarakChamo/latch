@@ -1,8 +1,10 @@
 //! Runs configured commands in order or together and preserves their individual outcomes.
 
 use crate::config::{
-    CHANGED_FILES, FailureOutput, HookEntry, OnFailure, OnSuccess, RtkFilter, TailLines, Timeout,
+    CHANGED_FILES, FailureOutput, Failures, HookEntry, OnFailure, OnSuccess, RtkFilter, TailLines,
+    Timeout,
 };
+use crate::known::{self, Lines, Session, Shown};
 use crate::output::{self, PREVIEW_BYTES};
 use crate::rtk;
 use std::fmt::Write as _;
@@ -29,11 +31,20 @@ pub(crate) struct Report {
     failed: bool,
     command_count: usize,
     entries: Vec<Entry>,
+    // Quiet passes of checks whose next failure is compared with this result.
+    passes: Vec<Entry>,
 }
 
 struct Entry {
     number: usize,
     program: String,
+    // As configured, so `CHANGED_FILES` does not make each run a different check.
+    command: Vec<String>,
+    // The files that stood in for `CHANGED_FILES`, if they were known.
+    changed_files: Vec<String>,
+    failures: Failures,
+    // What to show of a failure, once compared with earlier results.
+    shown: Option<Shown>,
     // The nested config directory the command ran in, shown in its report line.
     directory: Option<PathBuf>,
     outcome: Result<Output, io::Error>,
@@ -69,7 +80,47 @@ impl Report {
         self.failed |= failed;
         if failed || on_success == OnSuccess::Output {
             self.entries.push(entry);
+        } else if entry.failures != Failures::All {
+            self.passes.push(entry);
         }
+    }
+
+    /// Compares each result with earlier ones and hides failures its `failures` setting does
+    /// not report. When that is not possible, every failure stays visible.
+    pub(crate) fn hide_known(&mut self, project: &Path, session: &Session) {
+        for entry in self.passes.iter_mut().chain(&mut self.entries) {
+            // A check that was cut short did not produce a comparable result.
+            let Ok(output) = &entry.outcome else { continue };
+            if entry.failures == Failures::All
+                || entry.timed_out.is_some()
+                || output.status.code().is_none()
+            {
+                continue;
+            }
+            let text = [&output.stdout, &output.stderr].map(|bytes| String::from_utf8_lossy(bytes));
+            let checked = known::Checked {
+                directory: &entry.location(project),
+                command: &entry.command,
+                files: &entry.changed_files,
+                failed: entry.failed(),
+                streams: text.each_ref().map(|text| text.as_ref()),
+            };
+            let compared = known::compare(&checked, entry.failures, session);
+            match compared {
+                Ok(shown) if entry.failed() => entry.shown = Some(shown),
+                Ok(_) => {}
+                Err(error) => eprintln!("latch: could not compare failures: {error}"),
+            }
+        }
+        self.failed = self
+            .entries
+            .iter()
+            .any(|entry| entry.failed() && !entry.is_known());
+    }
+
+    /// Whether a check failed only as it already did.
+    pub(crate) fn has_known_failures(&self) -> bool {
+        self.entries.iter().any(Entry::is_known)
     }
 
     pub(crate) fn failed(&self) -> bool {
@@ -111,8 +162,11 @@ impl Report {
                 ),
             }
             .expect("writing to a String cannot fail");
+            if entry.is_known() {
+                continue;
+            }
             if let Ok(output) = &entry.outcome
-                && entry.append_preview(project, &mut message, output)
+                && entry.append_failure(project, &mut message, output)
             {
                 match output::save(project, &output.stdout, &output.stderr) {
                     Ok(path) => {
@@ -140,6 +194,50 @@ impl Entry {
                 .outcome
                 .as_ref()
                 .map_or(true, |output| !output.status.success())
+    }
+
+    /// The directory the command ran in.
+    fn location(&self, project: &Path) -> PathBuf {
+        match &self.directory {
+            Some(nested) => project.join(nested),
+            None => project.to_path_buf(),
+        }
+    }
+
+    fn is_known(&self) -> bool {
+        matches!(self.shown, Some(Shown::NothingNew { .. }))
+    }
+
+    /// Appends the part of the output to show and returns whether the full log is needed.
+    fn append_failure(&self, project: &Path, message: &mut String, output: &Output) -> bool {
+        let new = match &self.shown {
+            Some(Shown::New {
+                stdout,
+                stderr,
+                hidden,
+            }) if *hidden > 0 => Output {
+                status: output.status,
+                stdout: stdout.clone().into(),
+                stderr: stderr.clone().into(),
+            },
+            Some(Shown::All(note)) => {
+                let omitted = self.append_preview(project, message, output);
+                // A baseline belongs to the folder it is saved in.
+                if let Some(nested) = &self.directory {
+                    message.push_str(&format!("In {}: ", nested.display()));
+                }
+                message.push_str(note);
+                message.push('\n');
+                return omitted;
+            }
+            _ => return self.append_preview(project, message, output),
+        };
+        self.append_preview(project, message, &new);
+        if let Some(Shown::New { hidden, .. }) = &self.shown {
+            writeln!(message, "Known lines hidden: {hidden}")
+                .expect("writing to a String cannot fail");
+        }
+        true
     }
 
     fn append_preview(&self, project: &Path, message: &mut String, output: &Output) -> bool {
@@ -196,6 +294,11 @@ impl Entry {
         if let Some(limit) = &self.timed_out {
             return Some(format!(
                 "latch: command {number} ({program:?}){place} failed: timed out after {limit}"
+            ));
+        }
+        if let Some(Shown::NothingNew { since, hidden }) = &self.shown {
+            return Some(format!(
+                "latch: command {number} ({program:?}){place} still fails, with no new failures {since}. Known lines hidden: {hidden}."
             ));
         }
         match &self.outcome {
@@ -336,6 +439,41 @@ pub(crate) fn run(
     run_within(directory, entries, reader, Timeout::default(), stop)
 }
 
+/// Runs every command to the end and saves its failures as the baseline. Returns each command
+/// with the number of lines saved, or `None` when it did not finish.
+pub(crate) fn save_baseline(
+    directory: &Path,
+    entries: Vec<HookEntry>,
+) -> io::Result<Vec<(String, Option<String>)>> {
+    let stop = AtomicBool::new(false);
+    let entries = entries.into_iter().map(|entry| HookEntry {
+        on_success: OnSuccess::Output,
+        on_failure: OnFailure::Collect,
+        ..entry
+    });
+    // The output must look like a hook's, but slow checks need not share one limit.
+    let report = run(directory, entries.collect(), Reader::Tool, &stop);
+    let mut results = Vec::new();
+    let mut summary = Vec::new();
+    for entry in report.entries {
+        let lines = match &entry.outcome {
+            Ok(output) if entry.timed_out.is_none() && output.status.code().is_some() => {
+                let text =
+                    [&output.stdout, &output.stderr].map(|bytes| String::from_utf8_lossy(bytes));
+                Some(match entry.failed() {
+                    true => Lines::of(directory, text.each_ref().map(|text| text.as_ref())),
+                    false => Lines::default(),
+                })
+            }
+            _ => None,
+        };
+        summary.push((entry.command.join(" "), lines.as_ref().map(Lines::summary)));
+        results.extend(lines.map(|lines| (entry.command, lines)));
+    }
+    known::save_baseline(directory, results)?;
+    Ok(summary)
+}
+
 /// `run` with an explicit default limit.
 fn run_within(
     directory: &Path,
@@ -360,6 +498,7 @@ fn run_within(
         failed: false,
         command_count: 0,
         entries: Vec::new(),
+        passes: Vec::new(),
     };
     let mut number = 0;
     for entry in entries {
@@ -468,13 +607,16 @@ fn run_command(
     let (program, arguments) = command
         .split_first()
         .expect("validated commands have an executable");
-    // Still unreplaced here means the changed files are unknown, so check everything.
+    // When the changed files are unknown, check everything.
+    let whole_directory = [".".to_owned()];
+    let files = entry.changed_files.as_deref().unwrap_or(&whole_directory);
     let arguments: Vec<_> = arguments
         .iter()
-        .map(|argument| match argument == CHANGED_FILES {
-            true => ".",
-            false => argument.as_str(),
+        .flat_map(|argument| match argument == CHANGED_FILES {
+            true => files,
+            false => std::slice::from_ref(argument),
         })
+        .map(String::as_str)
         .collect();
     let nested = entry
         .directory
@@ -494,6 +636,13 @@ fn run_command(
     Entry {
         number,
         program: program.clone(),
+        command: command.to_vec(),
+        changed_files: match command.iter().any(|argument| argument == CHANGED_FILES) {
+            true => entry.changed_files.clone().unwrap_or_default(),
+            false => Vec::new(),
+        },
+        failures: entry.failures,
+        shown: None,
         directory: entry.directory.clone(),
         outcome,
         timed_out,
@@ -664,6 +813,10 @@ mod tests {
         let entry = Entry {
             number: 1,
             program: "sh".into(),
+            command: Vec::new(),
+            changed_files: Vec::new(),
+            failures: Failures::All,
+            shown: None,
             directory: None,
             outcome: Ok(output),
             timed_out: Some("1 s".into()),

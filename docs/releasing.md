@@ -15,8 +15,8 @@ workflow does the work.
 4. Tag the pull request's latest commit and push the tag. This publishes the release.
 
 ```sh
-git tag -a v0.4.0 -m "Latch v0.4.0"
-git push origin v0.4.0
+git tag -a v0.5.0 -m "Latch v0.5.0"
+git push origin v0.5.0
 ```
 
 The workflow then does this in order.
@@ -82,8 +82,8 @@ launchers download and verify the matching binary. After a release, verify
 the default-branch commands in clean profiles with no Latch on `PATH`.
 
 ```sh
-npm run test:live -- dist/latch-0.4.0-aarch64-apple-darwin.tar.gz --marketplace
-npm run test:extensions -- dist/latch-0.4.0-aarch64-apple-darwin.tar.gz --marketplace
+npm run test:live -- dist/latch-0.5.0-aarch64-apple-darwin.tar.gz --marketplace
+npm run test:extensions -- dist/latch-0.5.0-aarch64-apple-darwin.tar.gz --marketplace
 ```
 
 ## Verify a real harness session
@@ -93,8 +93,8 @@ the live test. Omit `--harness` to test Codex, Claude Code, and GitHub
 Copilot CLI together, or repeat the option to select multiple harnesses.
 
 ```sh
-npm run test:live -- dist/latch-0.4.0-aarch64-apple-darwin.tar.gz
-npm run test:live -- dist/latch-0.4.0-aarch64-apple-darwin.tar.gz --harness copilot
+npm run test:live -- dist/latch-0.5.0-aarch64-apple-darwin.tar.gz
+npm run test:live -- dist/latch-0.5.0-aarch64-apple-darwin.tar.gz --harness copilot
 ```
 
 Antigravity runs only when named, because its sign-in lives in the system
@@ -105,7 +105,7 @@ copies that sign-in into a throwaway home and never installs into yours.
 ```sh
 mkdir -m 700 -p ~/.latch-smoke/agy
 HOME=~/.latch-smoke/agy AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy login --no-browser
-LATCH_SMOKE_AGY_HOME=~/.latch-smoke/agy npm run test:live -- dist/latch-0.4.0-aarch64-apple-darwin.tar.gz --harness antigravity
+LATCH_SMOKE_AGY_HOME=~/.latch-smoke/agy npm run test:live -- dist/latch-0.5.0-aarch64-apple-darwin.tar.gz --harness antigravity
 ```
 
 The test installs the plugin in temporary directories, sends a
@@ -127,7 +127,7 @@ when available. The test removes its temporary files on exit.
 Install OpenCode and Pi 1.5.2 on your `PATH`, then run:
 
 ```sh
-npm run test:extensions -- dist/latch-0.4.0-aarch64-apple-darwin.tar.gz
+npm run test:extensions -- dist/latch-0.5.0-aarch64-apple-darwin.tar.gz
 ```
 
 The test runs both real CLIs against a scripted localhost model with

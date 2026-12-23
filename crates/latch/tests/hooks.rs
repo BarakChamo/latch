@@ -2545,3 +2545,259 @@ fn a_project_with_only_edit_checks_or_disabled_hooks_gets_no_notice() {
         );
     }
 }
+
+/// A project whose turn-end check prints `failures` and fails unless that file is empty.
+fn project_with_failures(mode: &str) -> Project {
+    let project = Project::new();
+    project.write(
+        "latch.json",
+        &json!({"hooks": {"turn_end": {
+            "failures": mode,
+            "commands": [["sh", "-c", "cat failures; test ! -s failures"]],
+        }}})
+        .to_string(),
+    );
+    project.write("failures", "a.js\n  1:7  error  old one\n");
+    project.init();
+    project
+}
+
+/// Runs one turn that replaces the check's failures and returns the report.
+fn failing_turn(project: &Project, session: &str, failures: &str) -> String {
+    let hook = |event: &str| {
+        project.send_hook(
+            "claude-code",
+            None,
+            json!({"hook_event_name": event, "session_id": session,
+                "cwd": project.root.path(), "stop_hook_active": false}),
+        )
+    };
+    hook("UserPromptSubmit");
+    project.write("failures", failures);
+    let reply = hook("Stop");
+    reply["systemMessage"].as_str().unwrap_or_default().into()
+}
+
+const OLD: &str = "a.js\n  9:7  error  old one\n";
+const OLD_AND_NEW: &str = "a.js\n  9:7  error  old one\n  12:1  error  new one\n";
+
+#[test]
+fn a_turn_reports_only_failures_that_are_new_since_it_began() {
+    let project = project_with_failures("new_in_turn");
+    // With nothing to compare against, the first result is shown whole.
+    let first = failing_turn(&project, "one", OLD);
+    assert!(first.contains("old one"), "{first}");
+    assert!(first.contains("First result"), "{first}");
+
+    let second = failing_turn(&project, "one", OLD_AND_NEW);
+    assert!(second.starts_with("Latch checks failed."), "{second}");
+    assert!(second.contains("a.js\n  12:1  error  new one"), "{second}");
+    assert!(!second.contains("old one"), "{second}");
+    assert!(second.contains("Known lines hidden: 1"), "{second}");
+    assert!(second.contains("Saved log: "), "{second}");
+
+    // The failure from the last turn is known now, and the report still says it is there.
+    let third = failing_turn(&project, "one", &format!("{OLD_AND_NEW}\n"));
+    assert!(!third.contains("Latch checks failed."), "{third}");
+    assert!(!third.contains("new one"), "{third}");
+    assert!(
+        third.contains("no new failures since this turn began"),
+        "{third}"
+    );
+    assert_eq!(third.trim().lines().count(), 1, "{third}");
+}
+
+#[test]
+fn a_session_keeps_reporting_its_own_failures_until_they_are_fixed() {
+    let project = project_with_failures("new_in_session");
+    failing_turn(&project, "earlier", OLD);
+    for blank in ["", "\n"] {
+        let report = failing_turn(&project, "now", &format!("{OLD_AND_NEW}{blank}"));
+        assert!(report.contains("new one"), "{report}");
+        assert!(!report.contains("old one"), "{report}");
+    }
+    let fixed = failing_turn(&project, "now", OLD);
+    assert!(fixed.contains("since this session began"), "{fixed}");
+    // The next session starts from what this one left.
+    failing_turn(&project, "now", OLD_AND_NEW);
+    let next = failing_turn(&project, "next", &format!("{OLD_AND_NEW}\n"));
+    assert!(!next.contains("new one"), "{next}");
+}
+
+#[test]
+fn a_failure_that_returns_after_a_pass_is_new_again() {
+    let project = project_with_failures("new_in_run");
+    failing_turn(&project, "one", OLD);
+    assert_eq!(failing_turn(&project, "one", ""), "");
+    let report = failing_turn(&project, "one", OLD);
+    assert!(report.contains("old one"), "{report}");
+}
+
+#[test]
+fn a_saved_baseline_is_known_in_every_mode() {
+    for mode in ["new_since_baseline", "new_in_run"] {
+        let project = project_with_failures(mode);
+        let saved = Command::new(env!("CARGO_BIN_EXE_latch"))
+            .arg("baseline")
+            .current_dir(project.root.path())
+            .env("XDG_STATE_HOME", project.harness_home.path())
+            .output()
+            .unwrap();
+        assert!(saved.status.success(), "{saved:?}");
+        let first = failing_turn(&project, "one", OLD_AND_NEW);
+        assert!(first.contains("new one"), "{mode}: {first}");
+        assert!(!first.contains("old one"), "{mode}: {first}");
+        // Without a new baseline, the new failure stays new in baseline mode only.
+        let second = failing_turn(&project, "one", &format!("{OLD_AND_NEW}\n"));
+        assert_eq!(
+            second.contains("new one"),
+            mode == "new_since_baseline",
+            "{mode}: {second}"
+        );
+    }
+}
+
+#[test]
+fn a_missing_baseline_shows_every_failure_and_how_to_save_one() {
+    let project = project_with_failures("new_since_baseline");
+    for blank in ["", "\n"] {
+        let report = failing_turn(&project, "one", &format!("{OLD}{blank}"));
+        assert!(report.contains("old one"), "{report}");
+        assert!(report.contains("latch baseline"), "{report}");
+    }
+}
+
+#[test]
+fn timeouts_are_never_treated_as_known() {
+    let project = Project::new();
+    project.write(
+        "latch.json",
+        r#"{"hooks":{"turn_end":{"failures":"new_in_run","timeout":1,
+            "commands":[["sh","-c","echo stuck; sleep 9"]]}}}"#,
+    );
+    project.init();
+    for text in ["one", "two"] {
+        project.claude_code_hook("UserPromptSubmit", false);
+        project.write("tracked", text);
+        let report = project.claude_code_hook("Stop", false).to_string();
+        assert!(report.contains("timed out after 1 s"), "{report}");
+        assert!(report.contains("stuck"), "{report}");
+    }
+}
+
+#[test]
+fn failures_are_compared_on_a_harness_that_sent_no_prompt() {
+    for mode in ["new_in_run", "new_in_turn", "new_in_session"] {
+        let project = project_with_failures(mode);
+        let stop = |failures: &str| {
+            project.write("failures", failures);
+            project.claude_code_hook("Stop", false).to_string()
+        };
+        stop(OLD);
+        let report = stop(OLD_AND_NEW);
+        assert!(report.contains("new one"), "{mode}: {report}");
+        assert!(!report.contains("old one"), "{mode}: {report}");
+    }
+}
+
+/// A project whose edit check prints each changed file's own failures.
+fn project_with_file_checks(mode: &str) -> Project {
+    let project = Project::new();
+    project.write(
+        "latch.json",
+        &json!({"hooks": {"after_edit": {
+            "failures": mode,
+            "commands": [["sh", "-c", "grep -rnH bad \"$@\" && exit 1 || exit 0", "sh", "{changed_files}"]],
+        }}})
+        .to_string(),
+    );
+    for file in ["a.txt", "b.txt"] {
+        project.write(file, &format!("bad old in {file}\n"));
+    }
+    project.init();
+    project
+}
+
+fn edit(project: &Project, file: &str, content: &str) -> String {
+    let hook = |event: &str| {
+        project.send_hook(
+            "claude-code",
+            None,
+            json!({"hook_event_name": event, "session_id": "one", "tool_name": "Edit",
+                "tool_use_id": format!("{file}{}", content.len()), "cwd": project.root.path(),
+                "tool_input": {"file_path": project.root.path().join(file)}}),
+        )
+    };
+    hook("PreToolUse");
+    project.write(file, content);
+    hook("PostToolUse").to_string()
+}
+
+#[test]
+fn an_edit_check_compares_each_file_with_its_own_last_result() {
+    for mode in ["new_in_run", "new_in_turn", "new_in_session"] {
+        let project = project_with_file_checks(mode);
+        project.claude_code_hook("UserPromptSubmit", false);
+        assert!(edit(&project, "a.txt", "bad old in a.txt\n1\n").contains("old in a"));
+        assert!(edit(&project, "b.txt", "bad old in b.txt\n1\n").contains("old in b"));
+        let report = edit(&project, "a.txt", "bad old in a.txt\nbad new in a.txt\n");
+        assert!(report.contains("new in a"), "{mode}: {report}");
+        assert!(!report.contains("old in a"), "{mode}: {report}");
+    }
+}
+
+#[test]
+fn a_baseline_of_the_whole_project_covers_a_check_of_one_file() {
+    let project = project_with_file_checks("new_since_baseline");
+    let saved = Command::new(env!("CARGO_BIN_EXE_latch"))
+        .arg("baseline")
+        .current_dir(project.root.path())
+        .env("XDG_STATE_HOME", project.harness_home.path())
+        .output()
+        .unwrap();
+    assert!(saved.status.success(), "{saved:?}");
+    project.claude_code_hook("UserPromptSubmit", false);
+    let report = edit(&project, "a.txt", "bad old in a.txt\nbad new in a.txt\n");
+    assert!(report.contains("new in a"), "{report}");
+    assert!(!report.contains("old in a"), "{report}");
+}
+
+#[test]
+fn hooks_that_finish_together_keep_each_others_results() {
+    let project = project_with_file_checks("new_in_run");
+    let files: Vec<String> = (0..12).map(|number| format!("f{number}.txt")).collect();
+    project.claude_code_hook("UserPromptSubmit", false);
+    std::thread::scope(|scope| {
+        for file in &files {
+            let project = &project;
+            scope.spawn(move || edit(project, file, &format!("bad old in {file}\n")));
+        }
+    });
+    for file in &files {
+        let report = edit(&project, file, &format!("bad old in {file}\n\n"));
+        assert!(!report.contains("First result"), "{file}: {report}");
+    }
+}
+
+#[test]
+fn a_baseline_tells_a_silent_failure_from_a_pass() {
+    let project = Project::new();
+    project.write(
+        "latch.json",
+        r#"{"hooks":{"turn_end":{"commands":[["true"],["false"],["sh","-c","echo x; exit 1"]]}}}"#,
+    );
+    let saved = Command::new(env!("CARGO_BIN_EXE_latch"))
+        .arg("baseline")
+        .current_dir(project.root.path())
+        .env("XDG_STATE_HOME", project.harness_home.path())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&saved.stdout);
+    for line in [
+        "true: passes",
+        "false: fails without output",
+        "exit 1: 1 known line\n",
+    ] {
+        assert!(text.contains(line), "{text}");
+    }
+}

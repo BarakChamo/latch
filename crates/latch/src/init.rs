@@ -1,6 +1,8 @@
 //! Creates a project's first `latch.json`, suggesting checks from the tools it already uses.
 
-use crate::config::{CHANGED_FILES, CONFIG_FILENAME, HookName, match_target_mode};
+use crate::config::{
+    self, CHANGED_FILES, CONFIG_FILENAME, HookEntries, HookName, match_target_mode,
+};
 use crate::discovery::{self, DiscoveryError, manifest, package_manager};
 use serde_json::{Value, json};
 use std::{io, io::Write, path::Path};
@@ -24,6 +26,42 @@ pub(crate) fn initialize(directory: &Path) -> io::Result<()> {
         .persist_noclobber(path)
         .map_err(|error| error.error)?;
     Ok(())
+}
+
+/// Says why `initialize` failed.
+pub(crate) fn describe(error: &io::Error) -> String {
+    match error.kind() {
+        io::ErrorKind::AlreadyExists => "latch.json already exists".into(),
+        _ => format!("could not create latch.json: {error}"),
+    }
+}
+
+/// Describes the checks that now run, including those from package scripts.
+pub(crate) fn summary(directory: &Path) -> String {
+    let checks: Vec<_> = [HookName::AfterEdit, HookName::TurnEnd]
+        .into_iter()
+        .flat_map(|name| {
+            let entries = config::load(directory, name).ok().flatten();
+            entries
+                .map(HookEntries::into_vec)
+                .unwrap_or_default()
+                .into_iter()
+                .flat_map(|entry| entry.commands)
+                .map(move |command| (name, command.join(" ")))
+        })
+        .collect();
+    if checks.is_empty() {
+        return "Created latch.json. Found no checks to suggest, so nothing runs yet. Add your own: https://barakchamo.github.io/latch/docs/configuration/#examples".into();
+    }
+    let mut summary = String::from("Created latch.json. These checks will run:\n");
+    for (name, command) in &checks {
+        summary.push_str(&format!("  {}: {command}\n", name.name()));
+    }
+    summary.push_str("Edit latch.json to change them.");
+    if checks.iter().any(|(name, _)| *name == HookName::TurnEnd) {
+        summary.push_str("\nTry them now with: latch run turn_end");
+    }
+    summary
 }
 
 fn render(directory: &Path) -> Result<String, DiscoveryError> {

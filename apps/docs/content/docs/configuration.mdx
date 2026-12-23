@@ -22,7 +22,8 @@ finds the checks you want.
 ## Create a config
 
 Run this in the directory where checks should run. It needs Node.js but no
-install. With the [standalone CLI](/docs/cli#install-the-cli), use
+install. With Latch v0.5.0 or later, you can also ask your agent to
+"set up Latch". With the [standalone CLI](/docs/cli#install-the-cli), use
 `latch config init`.
 
 ```sh
@@ -125,7 +126,7 @@ its first failure.
   turn_end_feedback: { type: '"report" | "continue_once"', description: 'Since v0.1.3. Automatically give compatible agents one follow-up on failure, with no new user message. The next stop rechecks once and reports. Defaults to report.' },
   agent_hint: { type: 'boolean', default: 'false', description: 'Since v0.2.0. Tell the agent once per session which checks Latch runs and when, so it does not run them itself. Sent with the first prompt on harnesses that deliver prompt context.' },
   nested: { type: 'string[]', description: 'Since v0.2.0. Project-relative folder globs, such as packages/*, whose own latch.json adds checks when a file inside changes. Read from the root file only.' },
-  defaults: { type: 'object', description: 'Default values for when, on_success, on_failure, failure_output, tail_lines, rtk_filter, timeout, and parallel.' },
+  defaults: { type: 'object', description: 'Default values for when, on_success, on_failure, failure_output, tail_lines, rtk_filter, timeout, parallel, and failures.' },
   hooks: { type: 'object', description: 'Accepts after_edit and turn_end. Each event takes a hook object or an array of hook objects.' },
   commands: { type: 'string | string[][]', description: 'Legacy shorthand for turn-end commands. Use it as an alternative to hooks.' },
 }} />
@@ -142,6 +143,7 @@ its first failure.
   rtk_filter: { type: 'string', default: 'log', description: 'The RTK stdin filter to use in rtk mode, such as vitest, cargo-test, or tsc.' },
   timeout: { type: 'integer', default: '100', description: 'Seconds each command may run. At the deadline Latch stops the command and the processes it started, and reports a failure. latch run has no default limit. Commands in one hook share 100 seconds, or the longest configured timeout if that is higher. Harnesses stop a hook after 120 seconds, so raise that limit too. Valid values range from 1 to 86400.' },
   parallel: { type: 'boolean', default: 'false', description: 'Since v0.4.0. Start the commands of this hook together instead of in order. The report keeps the configured order. on_failure does not apply, because every command has already started.' },
+  failures: { type: '"all" | "new_in_run" | "new_in_turn" | "new_in_session" | "new_since_baseline"', default: 'all', description: 'Since v0.5.0. Which failures automatic reports show. [Report only new failures](#report-only-new-failures)' },
   paths: { type: 'string[]', description: 'Case-sensitive globs relative to the Git worktree. Use / as the separator and ** to match across directories.' },
   extensions: { type: 'string[]', description: 'Case-insensitive final filename suffixes, with an optional leading dot.' },
 }} />
@@ -205,6 +207,74 @@ Prettier, and Ruff. Keep type checkers and tests on the whole project, because
 a change in one file can break another. `{changed_files}` must be a whole
 argument, and a hook object that uses it runs only when a file changed, even
 with `"when": "always"`.
+
+## Report only new failures
+
+By default, a report shows every failure. In a project that already has many,
+a new one can be lost among them, or the agent may start fixing old ones. With
+Latch v0.5.0 or later, set `failures` to show only what is new.
+
+```json title="latch.json"
+{
+  "defaults": { "failures": "new_in_session" }
+}
+```
+
+| Value | A failure is new when it was not there | Choose it when |
+| --- | --- | --- |
+| `"all"` (default) | | The project normally passes. |
+| `"new_in_run"` | in the previous run of the same check | You want the shortest reports, and each failure only once. |
+| `"new_in_turn"` | when this turn began | Each turn is a separate task. |
+| `"new_in_session"` | when this session began | The agent should keep hearing about what it broke until it is fixed. |
+| `"new_since_baseline"` | when you last ran `latch baseline` | A project has a backlog you accept for now. |
+
+**Save a baseline** to mark today's failures as known. It runs every check once.
+
+```sh
+npx latch-hooks baseline
+```
+
+A baseline is optional for the first four values and counts as known in all of
+them. It is stored on your machine for this folder, not in the project. Run it
+again after you fix old failures, or an old failure that returns stays hidden.
+In a monorepo, run it inside each package that has its own `latch.json`.
+
+What to expect:
+
+- **Hidden is never silent.** If a check still fails with nothing new, the report
+  is one line that says so. If something is new, the report links to a log with
+  everything.
+- **The first result is shown whole** when there is nothing to compare it with.
+  Save a baseline first to avoid that, above all with
+  [`{changed_files}`](#check-only-the-changed-files), where each file has its
+  own results and is new to Latch the first time it changes.
+- **A known failure does not count as a failed turn**, so it does not start a
+  `continue_once` follow-up. `on_failure: "stop"` still stops at it, so use
+  `"collect"` with this setting.
+- **Timeouts and crashes always show**, as do direct `latch run` and
+  `run_turn_end` calls.
+
+### How failures are compared
+
+Latch compares lines of output, so it works with any tool that prints lines.
+It ignores what an unrelated edit changes: line numbers, durations, totals,
+progress, colors, and the source quoted around an error. It is checked against
+recorded output from about 50 tools and formats, including ESLint, Biome,
+Oxlint, TypeScript, Vitest, Jest, Bun, Ruff, mypy, Pyright, pytest, Cargo, Go,
+RSpec, PHPUnit, JUnit, and .NET.
+
+It is not exact:
+
+- If a known message changes its wording, it appears as new. If only a number
+  in it changes, it stays known.
+- If the same message appears once more in a file, Latch cannot tell which one
+  is new, so it shows up to five copies with their positions.
+- Formats that put everything on one line, such as `eslint --format json`,
+  cannot be compared. Use the tool's normal output.
+- Tools that quote source without marking the error, such as Bandit and AVA,
+  can repeat a known failure after an edit next to it.
+
+With `"failure_output": "rtk"`, RTK receives only the new lines.
 
 ## Run checks in parallel
 

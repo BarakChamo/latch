@@ -52,6 +52,7 @@ tests or build that need the complete set of changes.
 
 - **Run only what’s relevant.** Git comparison skips unchanged turns and no-op edits by default. Filter by path or extension to narrow it further. [Hook lifecycle](/docs/hooks)
 - **Keep feedback focused.** Passing checks are quiet by default. Latch can shorten long failures and link to the original log. [Output modes](/docs/configuration#failure-output-modes)
+- **Work in projects that already have failures.** Reports can show only what is new since the last run, turn, session, or a saved baseline. [Report only new failures](/docs/configuration#report-only-new-failures)
 - **Use your existing commands.** Set them in `latch.json` for any language, or skip the file when Latch discovers the scripts you want. [Set up checks](/docs/quickstart#run-your-first-check)
 
 ## Examples
@@ -69,11 +70,11 @@ and trigger a failure.
 
 ## Compatibility
 
-The default delivery of failures depends on the agent and event. For a supported agent, opt in to `"turn_end_feedback": "continue_once"` to give it one chance to respond to a failed turn-end check automatically, without another message from you. When the agent stops again, Latch rechecks once and reports the result. [Local feedback compatibility matrix](/docs/hooks#where-reports-appear) · [Opt-in turn-end feedback](/docs/hooks#act-on-a-turn-end-failure) · [Cloud sessions](/docs/cloud)
+The default delivery of failures depends on the agent and event. For a supported agent, opt in to `"turn_end_feedback": "continue_once"` to give it one chance to respond to a failed turn-end check automatically, without another message from you. When the agent stops again, Latch rechecks once and reports the result, except in OpenCode and Pi. [Local feedback compatibility matrix](/docs/hooks#where-reports-appear) · [Opt-in turn-end feedback](/docs/hooks#act-on-a-turn-end-failure) · [Cloud sessions](/docs/cloud)
 
 ## Go deeper
 
 - **Run from a terminal or CI.** Install the CLI, inspect resolved checks, or replay a saved failure. [CLI reference](/docs/cli)
-- **Use Latch from chat.** Ask your agent to run checks or search saved output. [Plugin tools](/docs/plugins#run-checks-from-chat)
+- **Use Latch from chat.** Ask your agent to set up Latch, run checks, or search saved output. [Plugin tools](/docs/plugins)
 - **Set up a hosted session.** See which hook setups are available and what has been verified. [Cloud sessions](/docs/cloud)
 - **Diagnose a quiet hook.** Check discovery, hook trust, and where the report lands. [Troubleshooting](/docs/troubleshooting)

@@ -24,6 +24,17 @@
 - **自动运行检查。** 在受支持的编辑之后，或在工作树发生变化的一轮对话结束时，运行环境的钩子会启动检查。智能体无需记住何时要运行哪些命令。
 - **让上下文聚焦于问题。** 检查通过时默认不输出。检查失败时，Latch 提供可用于定位和修复问题的诊断信息。
 
+## 快速上手
+
+1. 为你的智能体[安装插件](#安装插件)。
+2. 在项目中运行以下命令。它会根据项目已有的 linter 和测试生成 `latch.json`，并列出所选的检查。
+
+   ```sh
+   npx latch-hooks config init
+   ```
+
+3. 打开新会话，照常工作。检查失败时，Latch 会通知你。
+
 ## 工作原理
 
 用 Latch 在编辑后立即发现 lint 错误，或在一轮对话结束时看到测试失败。直接复用已有的本地或 CI 命令，将它们保存在项目中，团队成员就能在不同智能体中运行同样的检查。
@@ -137,7 +148,7 @@ grok plugin install BarakChamo/latch --trust
 
 单条命令用字符串，多条命令用嵌套的参数数组。 [命令语法](docs/usage.md#command-syntax)
 
-可以手动创建文件，也可以用[独立 CLI](#安装独立-cli)运行 `latch config init`。显式配置的命令可以与自动发现的脚本一起使用。
+可以手动创建文件，也可以运行 `npx latch-hooks config init`，它会根据项目使用的工具建议检查。使用 Latch v0.5.0 或更高版本时，也可以让智能体来设置 Latch。显式配置的命令可以与自动发现的脚本一起使用。
 
 在项目中启动智能体，让它做一项会使检查失败的修改。如果运行环境在下一条提示中传递报告，请等本轮结束后在同一会话中发送一条后续消息。让智能体调用 `latch_status`，查看 Latch 是运行了检查还是跳过了检查。测试后撤销改动。通过的检查不会输出。
 [快速入门](https://barakchamo.github.io/latch/docs/quickstart/#run-your-first-check) · [可运行的示例](examples/)
@@ -173,9 +184,21 @@ AssertionError: expected 'Hi, Latch!' to be 'Hello, Latch!'
 Saved log: …/r-kgMl3D6EnjseUc7Nal1Wgf8Z.log
 ```
 
-打开保存的日志，即可查看完整输出，无需重新运行测试。`tail` 会显示标准输出和标准错误各自末尾的几行。不设置 `failure_output` 时，会使用默认的输出摘录。
+打开保存的日志，即可查看完整输出，无需重新运行测试。`tail` 会显示标准输出和标准错误各自末尾的几行。`excerpt` 会显示开头部分。自 v0.3.0 起，默认值为 `compact`。
 
 [可运行的过滤示例](examples/filters/) · [失败输出模式](https://barakchamo.github.io/latch/docs/configuration/#failure-output-modes)
+
+### 已有失败的项目
+
+使用 Latch v0.5.0 或更高版本时，报告可以省略智能体开始工作之前就存在的失败，让新的失败更醒目。
+
+```json
+{
+  "defaults": { "failures": "new_in_session" }
+}
+```
+
+你也可以与上一次运行、当前轮次或用 `latch baseline` 保存的基准进行比较。[只报告新的失败](https://barakchamo.github.io/latch/docs/configuration/#report-only-new-failures)
 
 ### 让智能体有机会处理失败
 

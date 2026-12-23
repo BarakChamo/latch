@@ -210,6 +210,7 @@ struct EntryConfig {
     rtk_filter: Option<RtkFilter>,
     timeout: Option<Timeout>,
     parallel: Option<bool>,
+    failures: Option<Failures>,
 }
 
 #[derive(Default, Deserialize)]
@@ -223,6 +224,7 @@ struct Settings {
     rtk_filter: Option<RtkFilter>,
     timeout: Option<Timeout>,
     parallel: Option<bool>,
+    failures: Option<Failures>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -256,6 +258,18 @@ pub(crate) enum FailureOutput {
     Compact,
     Tail,
     Rtk,
+}
+
+/// Which failures an automatic report shows, compared with an earlier result.
+#[derive(Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum Failures {
+    #[default]
+    All,
+    NewInRun,
+    NewInTurn,
+    NewInSession,
+    NewSinceBaseline,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -363,6 +377,10 @@ pub(crate) struct HookEntry {
     pub(crate) parallel: bool,
     pub(crate) filters: PathFilters,
     pub(crate) commands: Vec<Vec<String>>,
+    /// Which failures an automatic report shows.
+    pub(crate) failures: Failures,
+    /// What `CHANGED_FILES` stands for, or `None` when the changes are unknown.
+    pub(crate) changed_files: Option<Vec<String>>,
     /// The nested config directory, relative to the project root, that the commands run in.
     pub(crate) directory: Option<PathBuf>,
 }
@@ -378,11 +396,11 @@ impl HookEntry {
                 .any(|argument| argument == CHANGED_FILES)
     }
 
-    /// Replaces `CHANGED_FILES` with the matching files that still exist, relative to `base`,
-    /// the directory the commands run in. `changed` is relative to `root`. A command left
-    /// without files is dropped, and `None` means that left none.
+    /// Sets what `CHANGED_FILES` stands for: the matching files that still exist, relative to
+    /// `base`, the directory the commands run in. `changed` is relative to `root`. A command
+    /// left without files is dropped, and `None` means that left none.
     ///
-    /// A list that is too long or not Unicode stays unreplaced, which runs the whole directory.
+    /// A list that is too long or not Unicode stays unknown, which runs the whole directory.
     pub(crate) fn with_changed_files(
         mut self,
         root: &Path,
@@ -415,15 +433,7 @@ impl HookEntry {
         if files.is_empty() {
             self.commands.retain(|command| !uses_files(command));
         } else if files.iter().map(|file| file.len() + 1).sum::<usize>() <= CHANGED_FILES_BYTES {
-            for command in &mut self.commands {
-                *command = std::mem::take(command)
-                    .into_iter()
-                    .flat_map(|argument| match argument == CHANGED_FILES {
-                        true => files.clone(),
-                        false => vec![argument],
-                    })
-                    .collect();
-            }
+            self.changed_files = Some(files);
         }
         (!self.commands.is_empty()).then_some(self)
     }
@@ -869,6 +879,8 @@ fn resolve(
             .or_else(|| defaults.rtk_filter.clone())
             .unwrap_or_default(),
         timeout: hook.timeout.or(defaults.timeout),
+        failures: hook.failures.or(defaults.failures).unwrap_or_default(),
+        changed_files: None,
         parallel: hook.parallel.or(defaults.parallel).unwrap_or_default(),
         filters,
         commands,
