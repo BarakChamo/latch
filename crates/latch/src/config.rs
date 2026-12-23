@@ -7,36 +7,14 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fmt, fs, io,
-    io::Write,
     path::{Path, PathBuf},
 };
 
-const CONFIG_FILENAME: &str = "latch.json";
+pub(crate) const CONFIG_FILENAME: &str = "latch.json";
 /// The argument that stands for the changed files a hook object matched.
 pub(crate) const CHANGED_FILES: &str = "{changed_files}";
 /// Keeps an expanded command under the 32 KiB that Windows allows.
 const CHANGED_FILES_BYTES: usize = 24 * 1024;
-const STARTER: &str = r#"{
-  "$schema": "https://raw.githubusercontent.com/BarakChamo/latch/main/latch.schema.json",
-  "defaults": {
-    "on_success": "silent",
-    "on_failure": "collect"
-  }
-}
-"#;
-
-/// Creates a starter without replacing an existing configuration or disabling discovery.
-pub(crate) fn initialize(directory: &Path) -> io::Result<()> {
-    let mut starter = tempfile::NamedTempFile::new_in(directory)?;
-    starter.write_all(STARTER.as_bytes())?;
-    let path = directory.join(CONFIG_FILENAME);
-    match_target_mode(starter.as_file(), &path)?;
-    starter
-        .persist_noclobber(path)
-        .map_err(|error| error.error)?;
-    Ok(())
-}
-
 /// Gives a staged replacement the target's permissions, or 0644 for a new Unix file,
 /// because temporary files start owner-only.
 pub(crate) fn match_target_mode(staged: &fs::File, target: &Path) -> io::Result<()> {

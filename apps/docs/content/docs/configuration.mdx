@@ -21,15 +21,28 @@ finds the checks you want.
 
 ## Create a config
 
-Create `latch.json` in the directory where checks should run, or generate a
-starter there with the [standalone CLI](/docs/cli#install-the-cli).
+Run this in the directory where checks should run. It needs Node.js but no
+install. With the [standalone CLI](/docs/cli#install-the-cli), use
+`latch config init`.
 
 ```sh
-latch config init
+npx latch-hooks config init
 ```
 
-The starter keeps package script discovery enabled. If `latch.json` already
-exists, the command leaves it in place.
+Since v0.4.0, the command writes checks for the tools your project already
+uses, and prints them. It does not run or install anything.
+
+| Found in the project | After an edit, on the changed files | At turn end |
+| --- | --- | --- |
+| `package.json` | ESLint or Biome, when it is a dependency | The `lint`, `typecheck` or `type-check`, and `test` scripts, with your package manager |
+| `pyproject.toml`, `ruff.toml`, or `pytest.ini` | Ruff, when configured | pytest, when configured |
+| `Cargo.toml` | None | `cargo fmt --check` and `cargo test` |
+| `go.mod` | None | `go vet` and `go test` |
+
+It leaves out scripts that watch or fix files, and any event that already has a
+[package script for Latch](/docs/project-scripts). Remove what you do not
+want, and move slow tests to CI if they take more than 100 seconds. If
+`latch.json` already exists, the command leaves it in place.
 
 ## Editor completion and validation
 

@@ -943,3 +943,119 @@ fn changed_files_must_be_a_whole_argument() {
         );
     }
 }
+
+/// Runs `latch config init` in a project with `files` and returns its output and the hooks written.
+fn init_project(files: &[(&str, &str)]) -> (String, serde_json::Value) {
+    let project = tempfile::tempdir().unwrap();
+    for (name, contents) in files {
+        fs::write(project.path().join(name), contents).unwrap();
+    }
+    let latch = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_latch"))
+            .current_dir(project.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let printed = latch(&["config", "init"]);
+    // The written file must load.
+    latch(&["explain", "after_edit"]);
+    latch(&["explain", "turn_end"]);
+    let config = fs::read(project.path().join("latch.json")).unwrap();
+    let config: serde_json::Value = serde_json::from_slice(&config).unwrap();
+    (printed, config["hooks"].clone())
+}
+
+#[test]
+fn config_init_suggests_the_checks_a_javascript_project_already_has() {
+    let (printed, hooks) = init_project(&[
+        ("pnpm-lock.yaml", ""),
+        (
+            "package.json",
+            r#"{"devDependencies":{"eslint":"9"},"scripts":{
+                "test":"vitest run","lint":"eslint .","typecheck":"tsc","dev":"vite"}}"#,
+        ),
+    ]);
+    assert_eq!(
+        hooks,
+        serde_json::json!({
+            "after_edit": [{
+                "extensions": ["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"],
+                "commands": [["pnpm", "exec", "eslint", "{changed_files}"]],
+            }],
+            "turn_end": [{"commands": [
+                ["pnpm", "run", "lint"], ["pnpm", "run", "typecheck"], ["pnpm", "run", "test"]
+            ]}],
+        })
+    );
+    assert!(
+        printed.contains("after_edit: pnpm exec eslint {changed_files}"),
+        "{printed}"
+    );
+    assert!(
+        printed.contains("turn_end: pnpm run typecheck"),
+        "{printed}"
+    );
+    assert!(printed.contains("latch run turn_end"), "{printed}");
+}
+
+#[test]
+fn config_init_leaves_out_scripts_that_cannot_work_as_checks() {
+    let (_, hooks) = init_project(&[(
+        "package.json",
+        r#"{"scripts":{"lint":"eslint . --fix","typecheck":"tsc --watch",
+            "test":"echo \"Error: no test specified\" && exit 1"}}"#,
+    )]);
+    assert!(hooks.is_null(), "{hooks}");
+}
+
+#[test]
+fn config_init_suggests_python_rust_and_go_checks_together() {
+    let (_, hooks) = init_project(&[
+        ("uv.lock", ""),
+        (
+            "pyproject.toml",
+            "[tool.ruff]\n[dependency-groups]\ndev = [\"pytest>=8\"]\n",
+        ),
+        ("Cargo.toml", "[workspace]\n"),
+        ("go.mod", "module example\n"),
+    ]);
+    assert_eq!(
+        hooks,
+        serde_json::json!({
+            "after_edit": [{
+                "extensions": ["py", "pyi"],
+                "commands": [["uv", "run", "ruff", "check", "--force-exclude", "{changed_files}"]],
+            }],
+            "turn_end": [{"commands": [
+                ["uv", "run", "pytest", "-q"],
+                ["cargo", "fmt", "--all", "--", "--check"],
+                ["cargo", "test", "--workspace", "--quiet"],
+                ["go", "vet", "./..."],
+                ["go", "test", "./..."],
+            ]}],
+        })
+    );
+}
+
+#[test]
+fn config_init_does_not_repeat_checks_that_project_scripts_already_run() {
+    let (printed, hooks) = init_project(&[(
+        "package.json",
+        r#"{"scripts":{"hook:turnend":"npm run lint","lint":"eslint ."}}"#,
+    )]);
+    assert!(hooks.is_null(), "{hooks}");
+    assert!(
+        printed.contains("turn_end: npm run hook:turnend"),
+        "{printed}"
+    );
+}
+
+#[test]
+fn config_init_says_when_it_found_nothing_to_run() {
+    let (printed, hooks) = init_project(&[]);
+    assert!(hooks.is_null(), "{hooks}");
+    assert!(printed.contains("Found no checks"), "{printed}");
+}
