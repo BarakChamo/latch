@@ -407,7 +407,8 @@ fn saved_log_can_be_read_directly_without_latch_on_path() {
     let bundle = project.join("agent's plugin");
     fs::create_dir(&bundle).unwrap();
     let binary = bundle.join("latch");
-    fs::copy(env!("CARGO_BIN_EXE_latch"), &binary).unwrap();
+    // A fresh copy can be "busy" on Linux while another test starts a process.
+    std::os::unix::fs::symlink(env!("CARGO_BIN_EXE_latch"), &binary).unwrap();
     fs::write(
         project.join("latch.json"),
         json!({
