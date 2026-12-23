@@ -12,6 +12,9 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+/// Files this size or larger are compared by metadata, because hashing them slows every hook.
+const LARGE_FILE_BYTES: u64 = 4 * 1024 * 1024;
+
 #[derive(Clone, Deserialize, Serialize)]
 pub(crate) struct Baseline {
     root: PathBuf,
@@ -247,7 +250,8 @@ fn path_bytes(bytes: &[u8]) -> io::Result<OsString> {
     ))
 }
 
-/// Fingerprints every path that differs from `commit`. A `previous` entry's hash is reused
+/// Fingerprints every path that differs from `commit`, and those whose edits Git may not
+/// report. A `previous` entry's hash is reused
 /// when the file's size, modification time, and mode still match its recorded stat.
 fn snapshot(root: &Path, commit: &str, previous: Option<&Snapshot>) -> io::Result<Snapshot> {
     let started = SystemTime::now();
@@ -284,7 +288,8 @@ fn snapshot(root: &Path, commit: &str, previous: Option<&Snapshot>) -> io::Resul
         (tracked.join().expect("Git diff does not panic"), listing)
     });
     let (tracked, listing) = (tracked?, listing?);
-    let mut untracked = Vec::new();
+    // Paths that Git's comparison with the commit leaves out.
+    let mut unreported = Vec::new();
     for entry in listing
         .split(|&byte| byte == 0)
         .filter(|entry| !entry.is_empty())
@@ -294,20 +299,24 @@ fn snapshot(root: &Path, commit: &str, previous: Option<&Snapshot>) -> io::Resul
                 // Without --directory, Git emits embedded checkouts as opaque directory
                 // entries. Their contents belong to a different worktree.
                 if !path.ends_with(b"/") {
-                    untracked.push(path);
+                    unreported.push(path);
                 }
             }
-            // Git can omit edits to paths flagged assume-unchanged or skip-worktree.
-            [tag, b' ', ..] if tag.is_ascii_lowercase() || *tag == b'S' => {
-                return Err(io::Error::other("Git index can hide worktree edits"));
+            // Git can omit edits to paths flagged assume-unchanged or skip-worktree. A sparse
+            // checkout flags every path it leaves out, so those are normally absent.
+            [b'S' | b's', b' ', path @ ..] => {
+                if fs::symlink_metadata(root.join(path_bytes(path)?)).is_ok() {
+                    unreported.push(path);
+                }
             }
+            [tag, b' ', path @ ..] if tag.is_ascii_lowercase() => unreported.push(path),
             [_, b' ', ..] => {}
             _ => return Err(io::Error::other("unexpected Git index listing")),
         }
     }
     let paths: BTreeSet<_> = tracked
         .split(|&byte| byte == 0)
-        .chain(untracked)
+        .chain(unreported)
         .filter(|path| !path.is_empty())
         .collect();
 
@@ -375,6 +384,13 @@ fn file_fingerprint(
                 use std::os::unix::fs::PermissionsExt;
                 digest.update([u8::from(metadata.permissions().mode() & 0o100 != 0)]);
             }
+            if metadata.len() >= LARGE_FILE_BYTES
+                && let Some(modified) = modified_nanos(&metadata)
+            {
+                digest.update(metadata.len().to_le_bytes());
+                digest.update(modified.to_le_bytes());
+                return Ok((digest.finalize().into(), None));
+            }
             io::copy(&mut File::open(&path)?, &mut digest)?;
         } else if metadata.is_dir() {
             digest.update(b"directory");
@@ -405,12 +421,16 @@ fn file_stat(metadata: &Metadata, started: SystemTime) -> Option<Stat> {
     if modified.checked_add(COARSEST_TICK)? > started {
         return None;
     }
-    let nanos = modified.duration_since(UNIX_EPOCH).ok()?.as_nanos();
     #[cfg(unix)]
     let mode = std::os::unix::fs::PermissionsExt::mode(&metadata.permissions());
     #[cfg(not(unix))]
     let mode = u32::from(metadata.permissions().readonly());
-    Some(Stat(metadata.len(), u64::try_from(nanos).ok()?, mode))
+    Some(Stat(metadata.len(), modified_nanos(metadata)?, mode))
+}
+
+fn modified_nanos(metadata: &Metadata) -> Option<u64> {
+    let modified = metadata.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
+    u64::try_from(modified.as_nanos()).ok()
 }
 
 #[cfg(test)]
@@ -512,6 +532,38 @@ mod tests {
         set_modified(&file, old + Duration::from_secs(1));
 
         // Then the file is rehashed and reported
+        assert_eq!(
+            baseline.compare(root).expect("compare").0,
+            vec![PathBuf::from("large")]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn baseline_compares_a_large_file_without_reading_it() {
+        use std::os::unix::fs::PermissionsExt;
+        // Given a large untracked file that would fail to open
+        let temp = tempfile::tempdir().expect("create temp directory");
+        let root = temp.path();
+        repository(root);
+        let file = root.join("large");
+        let large = File::create(&file).expect("create file");
+        large.set_len(LARGE_FILE_BYTES).expect("size file");
+        large
+            .set_permissions(fs::Permissions::from_mode(0o000))
+            .expect("make unreadable");
+
+        // When nothing changes, then the comparison is known and empty
+        let baseline = Baseline::capture(root).expect("capture without reading");
+        assert_eq!(
+            baseline.compare(root).expect("compare").0,
+            Vec::<PathBuf>::new()
+        );
+
+        // When it is written again at the same size, then it is reported
+        large
+            .set_modified(SystemTime::now() + Duration::from_secs(1))
+            .expect("set modification time");
         assert_eq!(
             baseline.compare(root).expect("compare").0,
             vec![PathBuf::from("large")]

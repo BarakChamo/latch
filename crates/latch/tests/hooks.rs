@@ -636,15 +636,51 @@ fn claude_code_discards_the_baseline_when_the_session_ends_or_fails() {
 }
 
 #[test]
-fn does_not_skip_validation_when_git_hides_worktree_edits() {
+fn hidden_git_index_flags_neither_miss_an_edit_nor_check_a_quiet_turn() {
     for flag in ["--assume-unchanged", "--skip-worktree"] {
+        // Given a file whose edits Git does not report
         let project = Project::new();
         project.init();
         project.git(&["update-index", flag, "tracked"]);
+
+        // When a turn changes nothing, then no check runs
         project.hook("UserPromptSubmit", "1", false);
-        project.write("tracked", "hidden change");
         project.hook("Stop", "1", false);
+        assert!(!project.checked(), "checked a quiet turn with {flag}");
+
+        // When a turn edits the hidden file, then the check runs
+        project.hook("UserPromptSubmit", "2", false);
+        project.write("tracked", "hidden change");
+        project.hook("Stop", "2", false);
         assert!(project.checked(), "missed a change hidden by {flag}");
+    }
+}
+
+#[test]
+fn a_sparse_checkout_checks_only_turns_that_change_files() {
+    // Given a checkout that leaves out a folder
+    let project = Project::new();
+    for directory in ["kept", "left-out"] {
+        fs::create_dir(project.root.path().join(directory)).unwrap();
+        project.write(&format!("{directory}/file"), "committed");
+    }
+    project.init();
+    project.git(&["sparse-checkout", "set", "kept"]);
+    assert!(!project.root.path().join("left-out").exists());
+
+    // When a turn changes nothing, then no check runs
+    project.hook("UserPromptSubmit", "1", false);
+    project.hook("Stop", "1", false);
+    assert!(!project.checked());
+
+    // When a turn edits a file, or creates one that was left out, then the check runs
+    for (turn, path) in [("2", "kept/file"), ("3", "left-out/file")] {
+        project.hook("UserPromptSubmit", turn, false);
+        fs::create_dir_all(project.root.path().join("left-out")).unwrap();
+        project.write(path, "edited");
+        project.hook("Stop", turn, false);
+        assert!(project.checked(), "missed {path}");
+        fs::remove_file(project.root.path().join("checked")).unwrap();
     }
 }
 
