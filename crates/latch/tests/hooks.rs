@@ -2116,11 +2116,14 @@ fn hooks_prune_baselines_and_reports_left_by_interrupted_turns() {
     let stale = [
         state.join("baselines-v1/stale.json"),
         state.join("pending-v1/stale.reports"),
+        state.join("activity-v1/stale.json"),
     ];
     let fresh = state.join("baselines-v1/fresh.json");
     fs::create_dir_all(&stale[1]).unwrap();
     fs::create_dir_all(state.join("baselines-v1")).unwrap();
+    fs::create_dir_all(state.join("activity-v1")).unwrap();
     fs::write(&stale[0], "null").unwrap();
+    fs::write(&stale[2], "null").unwrap();
     fs::write(&fresh, "null").unwrap();
     // Older than the seven-day retention.
     let touched = Command::new("touch")
@@ -2528,6 +2531,22 @@ fn a_project_without_checks_is_told_once() {
 }
 
 #[test]
+fn a_config_that_never_got_a_check_still_counts_as_no_checks() {
+    let project = Project::new();
+    fs::remove_file(project.root.path().join("latch.json")).unwrap();
+    project.init();
+    let created = Command::new(env!("CARGO_BIN_EXE_latch"))
+        .args(["config", "init"])
+        .current_dir(project.root.path())
+        .output()
+        .unwrap();
+    assert!(created.status.success(), "{created:?}");
+    project.claude_code_hook("UserPromptSubmit", false);
+    let notice = project.claude_code_hook("Stop", false)["systemMessage"].to_string();
+    assert!(notice.contains("no checks"), "{notice}");
+}
+
+#[test]
 fn a_project_with_only_edit_checks_or_disabled_hooks_gets_no_notice() {
     for config in [
         r#"{"hooks":{"after_edit":{"commands":[["true"]]}}}"#,
@@ -2800,4 +2819,191 @@ fn a_baseline_tells_a_silent_failure_from_a_pass() {
     ] {
         assert!(text.contains(line), "{text}");
     }
+}
+
+/// What the Claude Code band reads: the session's checks, counts, and what is running.
+fn activity(project: &Project) -> Value {
+    let path = project
+        .harness_home
+        .path()
+        .join("latch/activity-v1/session.json");
+    fs::read(path).map_or(Value::Null, |bytes| serde_json::from_slice(&bytes).unwrap())
+}
+
+/// Runs a Claude Code turn that writes `contents` to `file`.
+fn claude_turn(project: &Project, file: &str, contents: &str) -> Value {
+    project.claude_code_hook("UserPromptSubmit", false);
+    project.write(file, contents);
+    project.claude_code_hook("Stop", false);
+    activity(project)
+}
+
+#[test]
+fn a_session_records_each_check_and_counts_what_it_caught_and_fixed() {
+    let project = Project::new();
+    project.write(
+        "latch.json",
+        r#"{"commands":[["sh","-c","if grep -q bad tracked; then echo; echo 'tracked:1 error: bad value'; exit 1; fi"],["true"]],"defaults":{"on_failure":"collect"}}"#,
+    );
+    project.init();
+
+    let passed = claude_turn(&project, "tracked", "good");
+    assert_eq!(passed["caught"], 0);
+    assert_eq!(passed["checks"][0]["state"], "passed");
+    assert_eq!(passed["checks"][1]["name"], "true");
+    assert!(passed["checks"][0]["checked_unix_ms"].is_number());
+    assert_eq!(passed["running"], json!({}));
+
+    let failed = claude_turn(&project, "tracked", "bad");
+    assert_eq!(failed["checks"][0]["state"], "failed");
+    assert_eq!(failed["checks"][0]["error"], "tracked:1 error: bad value");
+    assert_eq!(failed["checks"][1]["state"], "passed");
+    assert_eq!(
+        (&failed["caught"], &failed["fixed"]),
+        (&json!(1), &json!(0))
+    );
+
+    // A check that keeps failing was caught once.
+    let still = claude_turn(&project, "tracked", "bad again");
+    assert_eq!((&still["caught"], &still["fixed"]), (&json!(1), &json!(0)));
+
+    let fixed = claude_turn(&project, "tracked", "good again");
+    assert_eq!(fixed["checks"][0]["state"], "passed");
+    assert_eq!(fixed["checks"][0]["error"], "");
+    assert_eq!((&fixed["caught"], &fixed["fixed"]), (&json!(1), &json!(1)));
+}
+
+#[test]
+fn a_session_shows_what_is_running_and_until_when() {
+    let project = Project::new();
+    // The check copies the record while it runs.
+    let record = project
+        .harness_home
+        .path()
+        .join("latch/activity-v1/session.json");
+    let copy = project.harness_home.path().join("during.json");
+    let script = format!("cp '{}' '{}'", record.display(), copy.display());
+    project.write(
+        "latch.json",
+        &json!({"commands": [["sh", "-c", script], ["npx", "--no", "eslint", "."], ["cargo", "clippy"], ["npm", "run", "lint"]]}).to_string(),
+    );
+    project.init();
+    claude_turn(&project, "tracked", "changed");
+
+    let during: Value = serde_json::from_slice(&fs::read(copy).unwrap()).unwrap();
+    let running = during["running"].as_object().unwrap();
+    let (_, run) = running.iter().next().unwrap();
+    assert_eq!(
+        run["names"],
+        json!(["sh", "eslint", "cargo clippy", "lint"])
+    );
+    let [started, expires] =
+        ["started_unix_ms", "expires_unix_ms"].map(|key| run[key].as_u64().unwrap());
+    assert!(expires > started + 60_000, "{run}");
+}
+
+#[test]
+fn a_pass_closes_only_the_failures_in_the_files_it_covered() {
+    let project = project_with_file_checks("all");
+    let states = |activity: Value| {
+        [
+            activity["checks"][0]["state"].clone(),
+            activity["caught"].clone(),
+            activity["fixed"].clone(),
+        ]
+    };
+    let run = |file: &str, contents: &str| {
+        let call = |event: &str| {
+            json!({
+                "hook_event_name": event, "session_id": "session", "cwd": project.root.path(),
+                "tool_name": "Write", "tool_use_id": "call",
+                "tool_input": { "file_path": project.root.path().join(file) },
+            })
+        };
+        project.send_hook("claude-code", None, call("PreToolUse"));
+        project.write(file, contents);
+        project.send_hook("claude-code", None, call("PostToolUse"));
+        states(activity(&project))
+    };
+    project.claude_code_hook("UserPromptSubmit", false);
+    assert_eq!(run("a.txt", "bad"), [json!("failed"), json!(1), json!(0)]);
+    // The other file passes, but the failure in the first is still there.
+    assert_eq!(run("b.txt", "good"), [json!("failed"), json!(1), json!(0)]);
+    assert_eq!(run("a.txt", "good"), [json!("passed"), json!(1), json!(1)]);
+    // A deleted file cannot fail any more.
+    assert_eq!(run("a.txt", "bad"), [json!("failed"), json!(2), json!(1)]);
+    fs::remove_file(project.root.path().join("a.txt")).unwrap();
+    assert_eq!(run("b.txt", "fine"), [json!("passed"), json!(2), json!(2)]);
+}
+
+#[test]
+fn a_check_that_did_not_finish_is_neither_caught_nor_passed() {
+    let project = Project::new();
+    project.write(
+        "latch.json",
+        r#"{"defaults":{"timeout":1},"commands":[["sleep","5"]]}"#,
+    );
+    project.init();
+    let record = claude_turn(&project, "tracked", "changed");
+    assert_eq!(record["checks"][0]["state"], "incomplete");
+    assert_eq!(record["checks"][0]["error"], "timed out after 1 s");
+    assert_eq!(record["caught"], 0);
+}
+
+#[test]
+fn a_known_failure_is_not_shown_as_a_pass_or_a_catch() {
+    let project = project_with_failures("new_since_baseline");
+    project.write("failures", "error: old\n");
+    let saved = Command::new(env!("CARGO_BIN_EXE_latch"))
+        .arg("baseline")
+        .current_dir(project.root.path())
+        .env("XDG_STATE_HOME", project.harness_home.path())
+        .output()
+        .unwrap();
+    assert!(saved.status.success(), "{saved:?}");
+    let record = claude_turn(&project, "tracked", "changed");
+    assert_eq!(record["checks"][0]["state"], "known");
+    assert_eq!(record["caught"], 0);
+}
+
+#[test]
+fn a_session_notes_missing_changed_and_broken_config() {
+    let project = Project::new();
+    fs::remove_file(project.root.path().join("latch.json")).unwrap();
+    project.init();
+    let missing = claude_turn(&project, "tracked", "changed");
+    assert_eq!(missing["notice"]["kind"], "no_checks");
+
+    // The agent sets Latch up during a turn.
+    let added = claude_turn(&project, "latch.json", r#"{"commands":[["false"]]}"#);
+    assert_eq!(added["notice"]["kind"], "config_changed");
+    let ran = claude_turn(&project, "tracked", "again");
+    assert_eq!(ran["notice"], Value::Null);
+    assert_eq!(ran["checks"][0]["state"], "failed");
+
+    // A check that no longer exists cannot stay failed.
+    project.write("latch.json", "{");
+    let broken = claude_turn(&project, "tracked", "more");
+    assert_eq!(broken["checks"], json!([]));
+    assert_eq!(broken["notice"]["kind"], "config_error");
+    assert!(
+        broken["notice"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("latch.json")
+    );
+}
+
+#[test]
+fn a_session_id_that_is_not_a_plain_name_records_nothing() {
+    let project = Project::new();
+    project.init();
+    project.send_hook(
+        "claude-code",
+        None,
+        json!({"hook_event_name": "UserPromptSubmit", "session_id": "../escape", "cwd": project.root.path()}),
+    );
+    let state = project.harness_home.path().join("latch");
+    assert!(!state.join("escape.json").exists());
+    assert!(!state.join("activity-v1").exists());
 }

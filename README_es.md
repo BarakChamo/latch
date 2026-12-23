@@ -27,7 +27,7 @@ Cuando escribimos código, el IDE nos da feedback sobre la marcha. El resaltado 
 ## Primeros pasos
 
 1. [Instala el plugin](#instalar-un-plugin) de tu agente.
-2. Ejecuta este comando en tu proyecto. Crea un `latch.json` con los linters y las pruebas que ya usas y muestra lo que eligió.
+2. En tu proyecto, pide a tu agente "set up Latch". Busca las comprobaciones, mide cuánto tardan y conserva las rápidas. También puedes ejecutar este comando, que crea un `latch.json` con los linters y las pruebas que ya usas y muestra lo que eligió.
 
    ```sh
    npx latch-hooks config init

@@ -5,9 +5,23 @@ use crate::config::{
 };
 use crate::discovery::{self, DiscoveryError, manifest, package_manager};
 use serde_json::{Value, json};
-use std::{io, io::Write, path::Path};
+use std::{fs, io, io::Write, path::Path};
 
 const SCRIPT_EXTENSIONS: [&str; 8] = ["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"];
+
+pub(crate) const NEXT_STEP: &str = "Next: if your agent does not have the Latch plugin yet, install it, then start a new session: https://barakchamo.github.io/latch/docs/quickstart/#install-a-plugin";
+
+/// What an agent does after `setup_checks`, because only running the checks shows which are fast.
+pub(crate) const AGENT_GUIDE: &str = r#"The checks in latch.json are a starting point. Finish the setup before you tell the user it is ready:
+1. Look for checks that are missing, such as in CI workflows, a Makefile or justfile, task runners, pre-commit config, and other languages. Use only commands that end by themselves and do not change files.
+2. Run each command once. Note how long it takes and whether it passes. For {changed_files}, use one real file.
+3. Put a check in after_edit if it takes a few seconds, with {changed_files} if it accepts file names. Read the script behind a package command to find out. Put it in turn_end if all turn_end checks together take under about 30 s, since the user waits for them. Latch stops them after 100 s.
+4. Limit a slower check to what changed, such as affected tests or one package. If you cannot, leave it out and say it belongs in CI.
+5. Remove a command that cannot start here. If one finds failures that were already there, do not fix them. Ask the user whether to fix them or to report only new ones, with "failures": "new_in_session" in "defaults".
+6. Edit latch.json, then call latch_status to confirm that it loads.
+Then tell the user, briefly, which checks run after an edit and at turn end, how long each took, and what you left out and why. The checks start with the next prompt, and committing latch.json shares them with the team.
+Example: {"hooks":{"after_edit":[{"paths":["src/**"],"extensions":["py"],"commands":[["ruff","check","{changed_files}"]]}],"turn_end":[{"commands":[["make","test-unit"]]},{"paths":["docs/**"],"commands":[["make","check-docs"]]}]}}
+An entry runs only when a changed file matches its paths and extensions. This is enough for most projects. All settings: https://barakchamo.github.io/latch/docs/configuration/"#;
 
 /// Checks for one event. `extensions` limits an `after_edit` check to the files it reads.
 struct Suggestion {
@@ -51,17 +65,22 @@ pub(crate) fn summary(directory: &Path) -> String {
         })
         .collect();
     if checks.is_empty() {
-        return "Created latch.json. Found no checks to suggest, so nothing runs yet. Add your own: https://barakchamo.github.io/latch/docs/configuration/#examples".into();
+        return "Created latch.json. Found no checks to suggest, so nothing runs yet. Ask your agent to \"set up Latch\", which looks further, or add your own: https://barakchamo.github.io/latch/docs/configuration/#examples".into();
     }
     let mut summary = String::from("Created latch.json. These checks will run:\n");
     for (name, command) in &checks {
         summary.push_str(&format!("  {}: {command}\n", name.name()));
     }
     summary.push_str("Edit latch.json to change them.");
-    if checks.iter().any(|(name, _)| *name == HookName::TurnEnd) {
-        summary.push_str("\nTry them now with: latch run turn_end");
-    }
     summary
+}
+
+/// How to run the checks from where setup was run. `npx` leaves no `latch` on the PATH.
+pub(crate) fn time_command() -> &'static str {
+    match std::env::var("npm_command").as_deref() {
+        Ok("exec") => "npx latch-hooks run turn_end --time",
+        _ => "latch run turn_end --time",
+    }
 }
 
 fn render(directory: &Path) -> Result<String, DiscoveryError> {
@@ -142,6 +161,21 @@ fn suggest(directory: &Path) -> Result<(Vec<Suggestion>, Vec<Suggestion>), Disco
     if directory.join("go.mod").is_file() {
         turn_end.push(words(&["go", "vet", "./..."]));
         turn_end.push(words(&["go", "test", "./..."]));
+    }
+    if after_edit.is_empty() && turn_end.is_empty() {
+        // Beside other tools, a target would usually repeat what they already check.
+        let makefile = fs::read_to_string(directory.join("Makefile")).unwrap_or_default();
+        for target in ["lint", "typecheck", "test"] {
+            let defines = |line: &str| {
+                let rest = line
+                    .strip_prefix(target)
+                    .and_then(|rest| rest.strip_prefix(':'));
+                rest.is_some_and(|rest| !rest.starts_with('='))
+            };
+            if makefile.lines().any(defines) {
+                turn_end.push(words(&["make", target]));
+            }
+        }
     }
     let turn_end = match turn_end.is_empty() {
         true => Vec::new(),

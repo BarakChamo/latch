@@ -110,17 +110,18 @@ Pick a command that already works in your project. **Use `latch.json` to run com
 
 ### Let Latch suggest checks
 
-With Latch v0.4.0 or later, run this in your project. It writes a `latch.json`
-that uses the linters and tests you already have, and prints what it chose.
+**Ask your agent.** With the plugin installed, say "set up Latch". Your agent
+finds the project's checks, times them, keeps the fast ones, and tells you what
+it left out. They run from your next prompt.
+
+**Or run a command.** It writes a `latch.json` that uses the linters and tests
+you already have, prints what it chose, and offers to time them.
 
 ```sh
 npx latch-hooks config init
 ```
 
-With Latch v0.5.0 or later, you can ask your agent to "set up Latch" instead. The
-checks run from your next prompt.
-
-[What it looks for](/docs/configuration#create-a-config)
+[What it looks for](/docs/configuration#create-a-config) · [Choose fast checks](/docs/configuration#choose-fast-checks)
 
 If the project already has failures, you can
 [report only new ones](/docs/configuration#report-only-new-failures).

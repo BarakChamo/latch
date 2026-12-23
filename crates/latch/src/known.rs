@@ -4,7 +4,7 @@
 
 mod lines;
 
-pub(crate) use lines::{Lines, Shown};
+pub(crate) use lines::{Lines, Shown, without_colors};
 
 use crate::{config::Failures, output, status::replace_file};
 use serde::{Deserialize, Serialize};

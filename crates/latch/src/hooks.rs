@@ -3,6 +3,7 @@
 mod native;
 
 use crate::{
+    activity::{self, Activity, Notice},
     config::{self, HookName},
     known, output, run, status,
     workspace::Baseline,
@@ -395,7 +396,10 @@ pub(crate) fn dispatch(harness: Harness) -> ExitCode {
         }
     };
     if let Some(home) = harness.home() {
-        output::prune_state_if_due(&home.join("latch"), &["baselines-v1", "pending-v1"]);
+        output::prune_state_if_due(
+            &home.join("latch"),
+            &["baselines-v1", "pending-v1", activity::DIRECTORY],
+        );
     }
     let reply = handle(&harness, event);
     respond(&harness, reply)
@@ -513,6 +517,15 @@ fn handle(harness: &Harness, mut event: Event) -> Reply {
     let (project, unprompted) = resolve_project(harness, &event);
     event.cwd = project;
     let record = pending_path(harness, &event).map(|path| path.with_extension("config"));
+    // Only the Claude Code plugin shows a session's activity.
+    let activity = match harness {
+        Harness::ClaudeCode => Activity::of(harness.home(), &event.session_id),
+        _ => Activity::default(),
+    };
+    let session = SessionFiles {
+        record: record.as_deref(),
+        activity: &activity,
+    };
     let state = state_path(harness, &event);
     let continuation = match harness {
         Harness::Copilot(_) => state.as_ref().map(|path| path.with_extension("continued")),
@@ -545,7 +558,7 @@ fn handle(harness: &Harness, mut event: Event) -> Reply {
                             HookName::TurnEnd,
                             baseline,
                             None,
-                            record.as_deref(),
+                            &session,
                             false,
                             &mut None,
                         )
@@ -566,6 +579,7 @@ fn handle(harness: &Harness, mut event: Event) -> Reply {
                 }
             }
             record_config(record.as_deref(), &event.cwd);
+            activity.prompt(&event.cwd);
             // Copilot's submission hook captures the baseline. Its transformation hook
             // runs separately and is the hook that can deliver model-facing text.
             if matches!(harness, Harness::Copilot(_)) {
@@ -638,7 +652,7 @@ fn handle(harness: &Harness, mut event: Event) -> Reply {
                 HookName::AfterEdit,
                 baseline,
                 None,
-                record.as_deref(),
+                &session,
                 shell,
                 &mut None,
             ) {
@@ -706,7 +720,7 @@ fn handle(harness: &Harness, mut event: Event) -> Reply {
                 HookName::TurnEnd,
                 baseline,
                 claim,
-                record.as_deref(),
+                &session,
                 false,
                 &mut latest,
             );
@@ -1216,6 +1230,13 @@ struct Feedback {
     continue_once: bool,
 }
 
+/// What one session keeps between hooks.
+struct SessionFiles<'a> {
+    /// Holds the config fingerprint of the latest prompt.
+    record: Option<&'a Path>,
+    activity: &'a Activity,
+}
+
 /// Runs the checks an event needs. `latest` receives the workspace contents that were compared
 /// before the checks ran, when a comparison was possible.
 fn check_workspace(
@@ -1223,10 +1244,11 @@ fn check_workspace(
     name: HookName,
     baseline: Option<Baseline>,
     claim: Option<&Path>,
-    record: Option<&Path>,
+    session: &SessionFiles,
     require_change: bool,
     latest: &mut Option<Baseline>,
 ) -> Option<Feedback> {
+    let SessionFiles { record, activity } = *session;
     let config = config::load_with_source(directory, name);
     let changed = if require_change || matches!(&config, Ok(loaded) if loaded.needs_comparison()) {
         baseline
@@ -1256,6 +1278,7 @@ fn check_workspace(
         .is_some_and(|expected| expected != config::fingerprint(directory))
     {
         status::record(directory, name, status::Outcome::ConfigChanged);
+        activity.notice(Notice::ConfigChanged);
         return Some(Feedback {
             message: CONFIG_CHANGED.into(),
             failed: false,
@@ -1273,10 +1296,11 @@ fn check_workspace(
         Ok(Some(plan)) => plan,
         Ok(None) => {
             status::record(directory, name, status::Outcome::NotConfigured);
-            let notify = name == HookName::TurnEnd
-                && config::needs_setup(directory)
-                && status::claim_setup_notice(directory);
-            return notify.then(|| Feedback {
+            let needs_setup = name == HookName::TurnEnd && config::needs_setup(directory);
+            if needs_setup {
+                activity.notice(Notice::NoChecks);
+            }
+            return (needs_setup && status::claim_setup_notice(directory)).then(|| Feedback {
                 message: NO_CHECKS.into(),
                 failed: false,
                 continue_once: false,
@@ -1284,6 +1308,7 @@ fn check_workspace(
         }
         Err(error) => {
             status::record(directory, name, status::Outcome::ConfigurationError);
+            activity.notice(Notice::ConfigError(error.to_string()));
             return Some(Feedback {
                 message: format!("{INCOMPLETE}: {error}"),
                 failed: name == HookName::TurnEnd,
@@ -1294,6 +1319,11 @@ fn check_workspace(
     // An invalid nested config fails the turn like an invalid root config, after the other checks.
     let incomplete = !invalid.is_empty() && name == HookName::TurnEnd;
     let notices = format!("{invalid}{held}");
+    if !invalid.is_empty() {
+        activity.notice(Notice::ConfigError(invalid.trim_end().into()));
+    } else if !held.is_empty() {
+        activity.notice(Notice::ConfigChanged);
+    }
     if entries.is_empty() {
         let outcome = match changed.as_deref() {
             _ if !invalid.is_empty() => status::Outcome::ConfigurationError,
@@ -1309,6 +1339,7 @@ fn check_workspace(
             continue_once: false,
         });
     }
+    activity.start(&entries);
     let mut report = run::run(
         directory,
         entries,
@@ -1318,6 +1349,7 @@ fn check_workspace(
     if let Some(session) = record.map(known::Session::from_record) {
         report.hide_known(directory, &session);
     }
+    activity.finish(directory, &report.results(directory), notices.is_empty());
     let outcome = if report.failed() {
         status::Outcome::Failed
     } else if !invalid.is_empty() {

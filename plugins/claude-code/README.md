@@ -40,8 +40,13 @@ With the [opt-in follow-up](../../docs/usage.md#act-on-a-turn-end-failure),
 Claude receives a failed check as native Stop hook context. Claude can act
 before the turn settles without a separate user prompt.
 
+One line above the prompt shows running checks, results, and failures that wait
+for you. `hooks/band.tsx` draws it from `latch/activity-v1` in the config
+directory. Run `/latch-band` to turn it off or on.
+[What it shows](https://barakchamo.github.io/latch/docs/plugins/#the-latch-line-in-claude-code)
+
 To create a `latch.json`, ask your agent to "set up Latch". It calls the
-bundled `setup_checks` tool.
+bundled `setup_checks` tool, times the checks, and keeps the fast ones.
 
 The bundled `run_turn_end` tool runs the same checks on demand. It takes no
 arguments and returns failure diagnostics as a tool result visible to the agent.

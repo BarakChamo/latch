@@ -1,6 +1,6 @@
 {
   "name": "latch",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Run project checks automatically after edits and when an agent finishes a turn.",
   "mcpServers": {
     "latch": {

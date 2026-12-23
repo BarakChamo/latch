@@ -360,12 +360,16 @@ fn an_agent_can_set_up_a_project_once_without_replacing_its_config() {
     assert_ne!(created["isError"], true, "{created}");
     let message = created["content"][0]["text"].as_str().unwrap();
     assert!(message.contains("turn_end: go test ./..."), "{message}");
+    // Only the agent can tell which checks are fast, so it is told to find out.
+    assert!(message.contains("how long it takes"), "{message}");
+    assert!(message.contains("CI"), "{message}");
     let config = fs::read_to_string(project.path().join("latch.json")).unwrap();
 
     let repeated = call_tool(project.path(), "setup_checks");
     assert_eq!(repeated["isError"], true, "{repeated}");
     let message = repeated["content"][0]["text"].as_str().unwrap();
     assert!(message.contains("already exists"), "{message}");
+    assert!(message.contains("how long it takes"), "{message}");
     assert_eq!(
         fs::read_to_string(project.path().join("latch.json")).unwrap(),
         config

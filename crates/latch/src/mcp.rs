@@ -165,7 +165,7 @@ impl ServerHandler for ProjectDirectory {
             ).with_annotations(ToolAnnotations::new().read_only(true).open_world(false)),
             self.tool(
                 SETUP_TOOL,
-                "Create latch.json with checks for the linters and tests this project already uses. Call only when the user asks to set up Latch. Keeps an existing file. The checks run from the next prompt.",
+                "Create latch.json with checks for the linters and tests this project already uses, and get the steps to finish the setup: time each check, keep the fast ones, and add any that are missing. Call only when the user asks to set up Latch. Keeps an existing file. The checks run from the next prompt.",
                 Map::new(),
                 vec![],
             ).with_annotations(ToolAnnotations::new().destructive(false).open_world(false)),
@@ -192,10 +192,20 @@ impl ServerHandler for ProjectDirectory {
             let directory = self.resolve(request.arguments)?;
             let result = match init::initialize(&directory) {
                 Ok(()) => {
-                    CallToolResult::success(vec![ContentBlock::text(init::summary(&directory))])
+                    let summary = init::summary(&directory);
+                    let text = format!("{summary}\n\n{}", init::AGENT_GUIDE);
+                    CallToolResult::success(vec![ContentBlock::text(text)])
                 }
                 Err(error) => {
-                    CallToolResult::error(vec![ContentBlock::text(init::describe(&error))])
+                    let text = match error.kind() {
+                        std::io::ErrorKind::AlreadyExists => format!(
+                            "{}, so it was left as it is. To improve it, use these steps.\n\n{}",
+                            init::describe(&error),
+                            init::AGENT_GUIDE
+                        ),
+                        _ => init::describe(&error),
+                    };
+                    CallToolResult::error(vec![ContentBlock::text(text)])
                 }
             };
             return Ok(result.into());

@@ -1,5 +1,6 @@
 //! Maps local command execution to the CLI's output streams and exit status.
 
+mod activity;
 mod config;
 mod discovery;
 mod hooks;
@@ -14,7 +15,7 @@ mod status;
 mod workspace;
 
 use std::env;
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
 use std::sync::atomic::AtomicBool;
@@ -22,7 +23,7 @@ use std::sync::atomic::AtomicBool;
 use config::{HookEntries, HookEntry, HookName};
 use serde_json::{Map, Value, json};
 
-const USAGE: &str = "Usage: latch [--help|--version] | latch run <turn_end|after_edit> | latch explain [turn_end|after_edit] | latch status | latch config init | latch baseline | latch output <log-or-id> [--grep <text>] | latch output --prune | latch install <openhands|cursor|devin|grok|kiro> [--preview] | latch install cloud <claude|copilot|openhands> | latch hook <codex|claude-code|opencode|pi|openhands|kimi|cursor|devin|grok|kiro|gemini> | latch hook <copilot|antigravity> <event> | latch mcp [--require-project-directory]";
+const USAGE: &str = "Usage: latch [--help|--version] | latch run <turn_end|after_edit> [--time] | latch explain [turn_end|after_edit] | latch status | latch config init | latch baseline | latch output <log-or-id> [--grep <text>] | latch output --prune | latch install <openhands|cursor|devin|grok|kiro> [--preview] | latch install cloud <claude|copilot|openhands> | latch hook <codex|claude-code|opencode|pi|openhands|kimi|cursor|devin|grok|kiro|gemini> | latch hook <copilot|antigravity> <event> | latch mcp [--require-project-directory]";
 
 fn main() -> ExitCode {
     let mut args = env::args_os().skip(1).peekable();
@@ -30,6 +31,7 @@ fn main() -> ExitCode {
         output::prune_if_due();
     }
     use config::HookName::TurnEnd;
+    let mut is_timed = false;
     let selected = match args.next() {
         Some(arg) if arg == "status" && args.next().is_none() => {
             return print_json(env::current_dir().map(|directory| status::snapshot(&directory)));
@@ -37,6 +39,7 @@ fn main() -> ExitCode {
         None => TurnEnd,
         Some(arg) if arg == "run" || arg == "explain" => {
             let name = args.next();
+            is_timed = arg == "run" && args.next_if(|arg| arg == "--time").is_some();
             if args.next().is_some() {
                 return usage();
             }
@@ -138,6 +141,10 @@ fn main() -> ExitCode {
         Some(_) => return usage(),
     };
 
+    run_checks(selected, is_timed)
+}
+
+fn run_checks(selected: HookName, is_timed: bool) -> ExitCode {
     let directory = Path::new(".");
     let entries = match config::load(directory, selected) {
         Ok(Some(entries)) => entries,
@@ -159,6 +166,9 @@ fn main() -> ExitCode {
     if let Err(error) = report.replay(io::stdout(), io::stderr()) {
         eprintln!("latch: could not report command output: {error}");
         return ExitCode::FAILURE;
+    }
+    if is_timed {
+        eprint!("{}", report.times());
     }
     if report.failed() {
         ExitCode::FAILURE
@@ -183,7 +193,30 @@ fn initialize_config() -> ExitCode {
         eprintln!("latch: {}", init::describe(&error));
         return ExitCode::FAILURE;
     }
-    println!("{}", init::summary(directory));
+    println!("{}\n{}", init::summary(directory), init::NEXT_STEP);
+    if !matches!(config::load(directory, HookName::TurnEnd), Ok(Some(_))) {
+        return ExitCode::SUCCESS;
+    }
+    // Only a person can agree to run the checks now. A script or an agent gets the command.
+    if !(io::stdin().is_terminal() && io::stdout().is_terminal()) {
+        println!(
+            "To see how long the turn_end checks take, run: {}",
+            init::time_command()
+        );
+        return ExitCode::SUCCESS;
+    }
+    print!("Run the turn_end checks once now to see how long they take? [Y/n] ");
+    let mut answer = String::new();
+    let is_read = io::stdout()
+        .flush()
+        .and_then(|()| io::stdin().read_line(&mut answer));
+    let answer = answer.trim().to_ascii_lowercase();
+    // Closing the input is not a yes.
+    if is_read.is_ok_and(|bytes| bytes > 0) && matches!(answer.as_str(), "" | "y" | "yes") {
+        println!("Running...");
+        // Setup worked even when the project has failures.
+        let _ = run_checks(HookName::TurnEnd, true);
+    }
     ExitCode::SUCCESS
 }
 
