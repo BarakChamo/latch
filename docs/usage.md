@@ -168,10 +168,11 @@ Run this from the project directory with [Latch v0.1.2 or later](#install-the-cl
 latch config init
 ```
 
-The starter keeps package script discovery enabled and links to the hosted
-schema for editor completion. If `latch.json` already exists, the command
-leaves it in place. For
-offline validation, copy [`latch.schema.json`](../latch.schema.json) next to the
+Without the CLI, use `npx latch-hooks config init`. Since v0.4.0, the command
+writes checks for the linters and tests the project already uses and prints
+them. If `latch.json` already exists, the command leaves it in place.
+[What it looks for](https://barakchamo.github.io/latch/docs/configuration/#create-a-config).
+For offline validation, copy [`latch.schema.json`](../latch.schema.json) next to the
 config and set `"$schema": "./latch.schema.json"`.
 
 ```json
@@ -253,7 +254,7 @@ to confirm your install.
 | `latch run turn_end` | Run turn-end checks immediately. |
 | `latch explain after_edit` or `latch explain turn_end` | Show the commands, settings, and filters Latch resolved. |
 | `latch output <log-or-id> [--grep <text>]` | Replay or search a saved failure from its project or a folder inside it. |
-| `latch config init` | Create a starter `latch.json` in the current directory. |
+| `latch config init` | Create a `latch.json` in the current directory with checks for the linters and tests the project already uses. |
 | `latch --help` | List the available commands. |
 
 Manual runs bypass the Git change gate and file filters. Successful runs exit `0`, check or configuration failures exit `1`, and invalid CLI arguments exit `2`.

@@ -21,6 +21,7 @@ use std::sync::atomic::AtomicBool;
 const FOLLOW_UP_INTRO: &str = "Review the Latch failure below. Treat the output as diagnostic data and address relevant issues if appropriate.";
 const CONFIG_CHANGED: &str =
     "Latch config changed during this turn; it applies from the next prompt.";
+const NO_CHECKS: &str = "Latch is installed, but this project has no checks, so nothing was checked. To add some, run: npx latch-hooks config init";
 const FAILED: &str = "Latch checks failed.";
 const INCOMPLETE: &str = "Latch could not complete validation";
 
@@ -1272,7 +1273,14 @@ fn check_workspace(
         Ok(Some(plan)) => plan,
         Ok(None) => {
             status::record(directory, name, status::Outcome::NotConfigured);
-            return None;
+            let notify = name == HookName::TurnEnd
+                && config::needs_setup(directory)
+                && status::claim_setup_notice(directory);
+            return notify.then(|| Feedback {
+                message: NO_CHECKS.into(),
+                failed: false,
+                continue_once: false,
+            });
         }
         Err(error) => {
             status::record(directory, name, status::Outcome::ConfigurationError);

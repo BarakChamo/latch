@@ -2499,3 +2499,49 @@ fn changed_files_are_relative_to_a_project_below_the_worktree_root() {
     let log = fs::read_to_string(project.harness_home.path().join("arguments")).unwrap();
     assert_eq!(log, "src/main\n");
 }
+
+#[test]
+fn a_project_without_checks_is_told_once() {
+    let project = Project::new();
+    fs::remove_file(project.root.path().join("latch.json")).unwrap();
+    let turn = |session: &str| {
+        let hook = |event: &str| {
+            project.send_hook(
+                "claude-code",
+                None,
+                json!({"hook_event_name": event, "session_id": session,
+                    "cwd": project.root.path(), "stop_hook_active": false}),
+            )
+        };
+        assert_eq!(hook("UserPromptSubmit"), json!({}));
+        hook("Stop")
+    };
+    // A folder outside Git is often not a project.
+    assert_eq!(turn("scratch"), json!({}));
+    project.init();
+    let notice = turn("first")["systemMessage"].as_str().unwrap().to_owned();
+    assert!(notice.contains("no checks"), "{notice}");
+    assert!(notice.contains("npx latch-hooks config init"), "{notice}");
+    assert_eq!(notice.lines().count(), 1, "{notice}");
+    assert_eq!(turn("first"), json!({}));
+    assert_eq!(turn("second"), json!({}));
+}
+
+#[test]
+fn a_project_with_only_edit_checks_or_disabled_hooks_gets_no_notice() {
+    for config in [
+        r#"{"hooks":{"after_edit":{"commands":[["true"]]}}}"#,
+        // An empty hooks object turns Latch off on purpose.
+        r#"{"hooks":{}}"#,
+    ] {
+        let project = Project::new();
+        project.write("latch.json", config);
+        project.init();
+        project.claude_code_hook("UserPromptSubmit", false);
+        assert_eq!(
+            project.claude_code_hook("Stop", false),
+            json!({}),
+            "{config}"
+        );
+    }
+}

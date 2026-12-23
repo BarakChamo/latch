@@ -688,6 +688,14 @@ pub(crate) fn is_configured(directory: &Path) -> bool {
         })
 }
 
+/// Whether a Git project has neither a `latch.json` nor scripts for Latch. A folder outside Git
+/// is often not a project, and an existing file without checks can be deliberate.
+pub(crate) fn needs_setup(directory: &Path) -> bool {
+    checkout(directory).is_some()
+        && !directory.join(CONFIG_FILENAME).exists()
+        && !is_configured(directory)
+}
+
 /// Hashes what defines commands so a turn can detect config written during it.
 pub(crate) fn fingerprint(directory: &Path) -> String {
     use sha2::Digest;
