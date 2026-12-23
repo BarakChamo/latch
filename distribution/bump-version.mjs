@@ -28,7 +28,7 @@ replace("Cargo.lock", `name = "latch"\nversion = "${current}"`, `name = "latch"\
 replace("package-lock.json", `"version": "${current}"`, `"version": "${next}"`);
 replace("package-lock.json", `"version": "${current}"`, `"version": "${next}"`);
 // Install links and commands move. Notes about when a feature arrived stay.
-const link = new RegExp(`(?<!\\b(?:from|since|before|needs) )(v?)${escaped}(?! or later)`, "gi");
+const link = new RegExp(`(?<!\\b(?:from|since|before|needs) v?)(v?)${escaped}(?! or later)`, "gi");
 for (const document of ["README.md", "docs/releasing.md", "apps/docs/content/docs/cli.mdx"]) {
   replace(document, link, `$1${next}`);
 }
