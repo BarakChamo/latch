@@ -1,5 +1,6 @@
 //! Maps local command execution to the CLI's output streams and exit status.
 
+mod activity;
 mod config;
 mod discovery;
 mod hooks;

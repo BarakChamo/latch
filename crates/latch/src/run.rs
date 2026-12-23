@@ -31,8 +31,33 @@ pub(crate) struct Report {
     failed: bool,
     command_count: usize,
     entries: Vec<Entry>,
-    // Quiet passes of checks whose next failure is compared with this result.
+    // Quiet passes. The report leaves them out, but later failures are compared with them.
     passes: Vec<Entry>,
+}
+
+/// What one command's result means for the check, apart from what the report shows.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Verdict {
+    Passed,
+    Failed,
+    /// It failed only as it already did in this session, turn, or run.
+    StillFailing,
+    /// It failed only as the saved baseline does.
+    InBaseline,
+    /// It did not start, timed out, or was killed, so it says nothing about the code.
+    Incomplete,
+}
+
+pub(crate) struct CheckResult<'a> {
+    pub(crate) command: &'a [String],
+    pub(crate) directory: Option<&'a Path>,
+    /// The files that stood in for `CHANGED_FILES`, if they were known.
+    pub(crate) files: &'a [String],
+    pub(crate) verdict: Verdict,
+    /// Everything the command printed, without colors.
+    pub(crate) output: String,
+    /// One line that says what went wrong, or nothing after a pass.
+    pub(crate) error: String,
 }
 
 struct Entry {
@@ -80,7 +105,7 @@ impl Report {
         self.failed |= failed;
         if failed || on_success == OnSuccess::Output {
             self.entries.push(entry);
-        } else if entry.failures != Failures::All {
+        } else {
             self.passes.push(entry);
         }
     }
@@ -116,6 +141,16 @@ impl Report {
             .entries
             .iter()
             .any(|entry| entry.failed() && !entry.is_known());
+    }
+
+    /// Every command that was run, in order.
+    pub(crate) fn results(&self, project: &Path) -> Vec<CheckResult<'_>> {
+        let mut entries: Vec<_> = self.entries.iter().chain(&self.passes).collect();
+        entries.sort_by_key(|entry| entry.number);
+        entries
+            .into_iter()
+            .map(|entry| entry.result(project))
+            .collect()
     }
 
     /// Whether a check failed only as it already did.
@@ -194,6 +229,39 @@ impl Entry {
                 .outcome
                 .as_ref()
                 .map_or(true, |output| !output.status.success())
+    }
+
+    fn result(&self, project: &Path) -> CheckResult<'_> {
+        let verdict = match &self.outcome {
+            _ if self.timed_out.is_some() => Verdict::Incomplete,
+            Err(_) => Verdict::Incomplete,
+            Ok(output) if output.status.code().is_none() => Verdict::Incomplete,
+            Ok(output) if output.status.success() => Verdict::Passed,
+            Ok(_) if !self.is_known() => Verdict::Failed,
+            Ok(_) if self.failures == Failures::NewSinceBaseline => Verdict::InBaseline,
+            Ok(_) => Verdict::StillFailing,
+        };
+        let output = match (&self.shown, &self.outcome) {
+            (Some(Shown::New { stdout, stderr, .. }), _) => format!("{stdout}\n{stderr}"),
+            (_, Ok(output)) => [&output.stdout, &output.stderr]
+                .map(|bytes| String::from_utf8_lossy(bytes))
+                .join("\n"),
+            (_, Err(error)) => error.to_string(),
+        };
+        let output = known::without_colors(&output);
+        let error = match (&self.timed_out, verdict) {
+            (_, Verdict::Passed) => String::new(),
+            (Some(limit), _) => format!("timed out after {limit}"),
+            _ => first_error(&output, &self.location(project)),
+        };
+        CheckResult {
+            command: &self.command,
+            directory: self.directory.as_deref(),
+            files: &self.changed_files,
+            verdict,
+            output,
+            error,
+        }
     }
 
     /// The directory the command ran in.
@@ -418,6 +486,33 @@ fn looks_like_diagnostic(line: &str) -> bool {
         || prefix.contains(" error ts")
 }
 
+/// Picks the line that best says what went wrong and shortens it for a one-line display.
+fn first_error(output: &str, directory: &Path) -> String {
+    const LIMIT: usize = 200;
+    let mentions_failure = |line: &&str| {
+        let line = line.to_ascii_lowercase();
+        line.contains("error") || line.contains("fail")
+    };
+    let lines = || {
+        // Package managers print the script they run on lines that start with `>` or `$`.
+        let mut lines = output.lines().map(str::trim);
+        std::iter::from_fn(move || {
+            lines.find(|line| !line.is_empty() && !line.starts_with(['>', '$']))
+        })
+    };
+    let line = lines()
+        .find(|line| looks_like_diagnostic(line))
+        .or_else(|| lines().find(mentions_failure))
+        .or_else(|| lines().next())
+        .unwrap_or_default();
+    let mut line = line.replace(char::is_control, " ");
+    let resolved = directory.canonicalize().ok();
+    for directory in resolved.as_deref().into_iter().chain([directory]) {
+        line = line.replace(&format!("{}/", directory.display()), "");
+    }
+    utf8_prefix(&line, LIMIT).to_owned()
+}
+
 fn utf8_prefix(text: &str, limit: usize) -> &str {
     let mut end = text.len().min(limit);
     while !text.is_char_boundary(end) {
@@ -474,6 +569,18 @@ pub(crate) fn save_baseline(
     Ok(summary)
 }
 
+/// The seconds that the commands of one hook share.
+pub(crate) fn hook_limit(entries: &[HookEntry]) -> u64 {
+    shared_limit(entries, Timeout::default())
+}
+
+fn shared_limit(entries: &[HookEntry], default: Timeout) -> u64 {
+    let configured = entries.iter().filter_map(|entry| entry.timeout);
+    configured
+        .map(Timeout::seconds)
+        .fold(default.seconds(), u64::max)
+}
+
 /// `run` with an explicit default limit.
 fn run_within(
     directory: &Path,
@@ -485,12 +592,7 @@ fn run_within(
     let limits = Limits {
         default: (reader != Reader::Terminal).then_some(default.seconds()),
         // A longer configured timeout means the harness limit was raised to fit it.
-        shared: (reader == Reader::Hook).then(|| {
-            let configured = entries.iter().filter_map(|entry| entry.timeout);
-            configured
-                .map(Timeout::seconds)
-                .fold(default.seconds(), u64::max)
-        }),
+        shared: (reader == Reader::Hook).then(|| shared_limit(&entries, default)),
         started: Instant::now(),
         stop,
     };
