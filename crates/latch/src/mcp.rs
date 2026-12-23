@@ -12,12 +12,28 @@ use rmcp::transport::{Transport, async_rw::AsyncRwTransport};
 use rmcp::{ServerHandler, ServiceExt};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::sync::Mutex;
 
 const STATUS_TOOL: &str = "latch_status";
 const RUN_TOOL: &str = "run_turn_end";
 const SEARCH_TOOL: &str = "search_output";
+
+/// Held while checks run. Two runs at once could edit the same files, and Latch tracks one
+/// running command to stop when it is signalled.
+static RUNNING: Mutex<()> = Mutex::const_new(());
+
+/// Stops the run when its request goes away, because the client cancelled or disconnected.
+struct StopOnDrop(Arc<AtomicBool>);
+
+impl Drop for StopOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
 
 pub(crate) enum ProjectDirectory {
     WorkingDirectory,
@@ -152,7 +168,7 @@ impl ServerHandler for ProjectDirectory {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
         if request.name == SEARCH_TOOL {
             return self.search(request.arguments).map(Into::into);
@@ -169,25 +185,45 @@ impl ServerHandler for ProjectDirectory {
             return Err(ErrorData::invalid_params("unknown Latch tool", None));
         }
         let directory = self.resolve(request.arguments)?;
-        output::prune_if_due();
-        let result = match config::load(&directory, config::HookName::TurnEnd) {
-            Ok(Some(entries)) => {
-                let report = run::run(&directory, entries.into_vec(), run::Reader::Tool);
-                let message = report.message(&directory);
-                if report.failed() {
-                    CallToolResult::error(vec![ContentBlock::text(message)])
-                } else if message.is_empty() {
-                    CallToolResult::success(vec![])
-                } else {
-                    CallToolResult::success(vec![ContentBlock::text(message)])
-                }
-            }
-            Ok(None) => {
-                CallToolResult::error(vec![ContentBlock::text("hooks.turn_end is not configured")])
-            }
-            Err(error) => CallToolResult::error(vec![ContentBlock::text(error.to_string())]),
+        // The checks run on their own thread, so the server keeps answering meanwhile.
+        let run = async {
+            let running = RUNNING.lock().await;
+            let stop = StopOnDrop(Arc::default());
+            let stopped = Arc::clone(&stop.0);
+            tokio::task::spawn_blocking(move || {
+                let _running = running;
+                run_turn_end(&directory, &stopped)
+            })
+            .await
         };
-        Ok(result.into())
+        match context.ct.run_until_cancelled(run).await {
+            Some(result) => result
+                .map(Into::into)
+                .map_err(|error| ErrorData::internal_error(error.to_string(), None)),
+            // The client dropped this request, so it does not read the reply.
+            None => Err(ErrorData::internal_error("cancelled", None)),
+        }
+    }
+}
+
+fn run_turn_end(directory: &Path, stop: &AtomicBool) -> CallToolResult {
+    output::prune_if_due();
+    match config::load(directory, config::HookName::TurnEnd) {
+        Ok(Some(entries)) => {
+            let report = run::run(directory, entries.into_vec(), run::Reader::Tool, stop);
+            let message = report.message(directory);
+            if report.failed() {
+                CallToolResult::error(vec![ContentBlock::text(message)])
+            } else if message.is_empty() {
+                CallToolResult::success(vec![])
+            } else {
+                CallToolResult::success(vec![ContentBlock::text(message)])
+            }
+        }
+        Ok(None) => {
+            CallToolResult::error(vec![ContentBlock::text("hooks.turn_end is not configured")])
+        }
+        Err(error) => CallToolResult::error(vec![ContentBlock::text(error.to_string())]),
     }
 }
 

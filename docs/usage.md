@@ -256,7 +256,7 @@ to confirm your install.
 
 Manual runs bypass the Git change gate and file filters. Successful runs exit `0`, check or configuration failures exit `1`, and invalid CLI arguments exit `2`.
 
-Hooks and plugin tools can shorten failure output. Set `failure_output` to `excerpt` (default), `compact` (diagnostic lines), `tail` (last lines of each stream), or `rtk` (uses an independently installed [RTK](https://github.com/rtk-ai/rtk)). If the report includes a `Saved log` path, open the file directly or use `latch output` from that project or a folder inside it.
+Hooks and plugin tools can shorten failure output. Set `failure_output` to `compact` (default, diagnostic lines), `excerpt` (the start of each stream), `tail` (last lines of each stream), or `rtk` (uses an independently installed [RTK](https://github.com/rtk-ai/rtk)). If the report includes a `Saved log` path, open the file directly or use `latch output` from that project or a folder inside it.
 
 Where the plugin exposes Latch tools, ask your agent to call `run_turn_end` to run checks now or `search_output` with the saved log path and a literal query to recover omitted lines.
 

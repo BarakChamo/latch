@@ -83,7 +83,7 @@
         },
         "failure_output": {
           "enum": ["excerpt", "compact", "tail", "rtk", null],
-          "description": "How automatic hooks and tools present a failure. The built-in default is excerpt."
+          "description": "How automatic hooks and tools present a failure. The built-in default is compact."
         },
         "tail_lines": {
           "type": ["integer", "null"],

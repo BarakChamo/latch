@@ -251,8 +251,8 @@ Saved log: …/r-kgMl3D6EnjseUc7Nal1Wgf8Z.log
 ```
 
 Open the saved log to read the full output without rerunning the tests. Use
-`tail` to show the last lines of each stream, or leave `failure_output` unset
-for the default excerpt.
+`tail` to show the last lines of each stream, or `excerpt` to show the start.
+From v0.3.0, `compact` is the default.
 
 [Runnable filter example](examples/filters/) · [Failure output modes](https://barakchamo.github.io/latch/docs/configuration/#failure-output-modes)
 
@@ -299,7 +299,7 @@ Extract it and move the executable from `bin` into a folder on your `PATH`.
 **Cargo**
 
 ```sh
-cargo install --locked --git https://github.com/BarakChamo/latch --tag v0.2.0 latch
+cargo install --locked --git https://github.com/BarakChamo/latch --tag v0.3.0 latch
 ```
 
 Run `latch --version` to confirm the install.

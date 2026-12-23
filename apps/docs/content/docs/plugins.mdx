@@ -58,6 +58,9 @@ Use Pi 1.5.2 or later.
 pi install git:github.com/BarakChamo/latch
 ```
 
+To install from npm instead, use
+`pi install npm:@barakchamo/latch-agent-plugins`.
+
 To share the install with your project, add `--local` from the project
 directory and commit `.pi/settings.json`. Pi loads project packages after you
 trust the workspace. [Pi package docs](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/packages.md)
@@ -70,7 +73,10 @@ Use OpenCode 2.3.2 or later for the global install.
 opencode plugin add 'github:BarakChamo/latch'
 ```
 
-For a project, add the Git package to the existing `plugins` array in
+To install from npm instead, use
+`opencode plugin add @barakchamo/latch-agent-plugins`.
+
+For a project, add the Git or npm package to the existing `plugins` array in
 `opencode.json`.
 
 ```json title="opencode.json"
@@ -102,9 +108,9 @@ sources. Extract it and keep the folder in place. For Pi, pass its
 | Codex | `codex plugin list` | `codex plugin remove latch@latch-tools` |
 | Claude Code | `claude plugin list` | `claude plugin uninstall latch@latch-tools` |
 | GitHub Copilot CLI | `copilot plugin list` | `copilot plugin uninstall latch@latch-tools` |
-| OpenCode v2 | Look for `github:BarakChamo/latch` in the `plugins` array of the `opencode.json` shown by the installer. | `opencode plugin remove 'github:BarakChamo/latch'` for the global package. Remove a project entry or checkout from its project. |
+| OpenCode v2 | Look for `github:BarakChamo/latch` or `@barakchamo/latch-agent-plugins` in the `plugins` array of the `opencode.json` shown by the installer. | `opencode plugin remove` with that name for the global package. Remove a project entry or checkout from its project. |
 | OpenCode v1 | Check the OpenCode config directory's `plugins/latch.js` link. | Remove that link. |
-| Pi | `pi list` | `pi remove git:github.com/BarakChamo/latch`. Add `--local` for a project install. |
+| Pi | `pi list` | `pi remove git:github.com/BarakChamo/latch`. Add `--local` for a project install. For an npm install, use `npm:@barakchamo/latch-agent-plugins`. |
 | Grok Build | `grok plugin list` | `grok plugin uninstall latch` |
 | Kimi Code | `/plugins list` | `/plugins remove latch`, then `/reload`. |
 | OpenHands Agent Canvas | **Customize → Plugins** | Uninstall Latch from its plugin details. |

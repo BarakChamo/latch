@@ -18,7 +18,8 @@ export default function latch(pi: ExtensionAPI): void {
     if (event.messageType !== "user") return;
     const turn = { cwd: ctx.cwd, session_id: ctx.sessionManager.getSessionId(), turn_id: randomUUID() };
     active = turn;
-    await runHook(executable, "pi", { ...turn, hook_event_name: "UserPromptSubmit" });
+    const context = await runHook(executable, "pi", { ...turn, hook_event_name: "UserPromptSubmit" });
+    if (context) return { message: { customType: "latch", content: context, display: false } };
   });
 
   pi.on("tool_call", async (event) => {

@@ -174,26 +174,20 @@ async function install(fixture, env) {
 
 async function runClaude(fixture) {
   const env = { ...fixture.env, CLAUDE_CONFIG_DIR: fixture.profile };
-  if (marketplace) {
-    const auth = join(environment.CLAUDE_CONFIG_DIR || join(homedir(), ".claude"), ".credentials.json");
-    if (existsSync(auth)) {
-      const destination = join(fixture.profile, ".credentials.json");
-      copyFileSync(auth, destination);
-      chmodSync(destination, 0o600);
-    }
-  }
   await install(fixture, env);
   const cache = join(fixture.profile, "plugins", "cache", fixture.marketplaceName, "latch");
   const versions = readdirSync(cache);
   assert.equal(versions.length, 1, "Expected one Claude Code plugin version");
-  const activation = marketplace ? [] : ["--plugin-dir", join(cache, versions[0])];
+  // The clean profile has no sign-in, so the caller's profile loads the installed copy.
+  const { stdout: installed } = await exec("claude", ["plugin", "list"], { cwd: fixture.project, env, timeout: 45_000 });
+  assert(installed.includes(`latch@${fixture.marketplaceName}`), "Claude Code did not register the installed plugin");
   const { stdout } = await exec("claude", [
     "--print", "--verbose", "--output-format", "stream-json", "--include-hook-events",
-    "--no-session-persistence", "--setting-sources", marketplace ? "user,project" : "project",
+    "--no-session-persistence", "--setting-sources", "project",
     "--permission-mode", "acceptEdits", "--tools", "Read,Edit,Write",
     "--allowedTools", "mcp__plugin_latch_latch__run_turn_end",
-    ...activation, "--", prompt,
-  ], { cwd: fixture.project, env: marketplace ? env : fixture.env, timeout: 90_000, maxBuffer: 8_000_000 });
+    "--plugin-dir", join(cache, versions[0]), "--", prompt,
+  ], { cwd: fixture.project, env: fixture.env, timeout: 90_000, maxBuffer: 8_000_000 });
   return stdout;
 }
 

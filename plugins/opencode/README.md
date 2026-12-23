@@ -6,6 +6,8 @@ Use OpenCode 2.3.2 or later for the global install.
 opencode plugin add 'github:BarakChamo/latch'
 ```
 
+Or install from npm with `opencode plugin add @barakchamo/latch-agent-plugins`.
+
 Start a new session. The plugin verifies and caches the Latch binary on first
 use. Run `opencode plugin list --standalone` to see the active plugin.
 

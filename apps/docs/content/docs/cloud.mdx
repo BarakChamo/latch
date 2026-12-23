@@ -5,9 +5,12 @@ description: Find the simplest way to run Latch in your hosted coding environmen
 
 Install [Latch 0.1.6 or later](/docs/cli#install-the-cli) on your machine,
 run your harness’s setup command in the project, and commit the file it
-updates. Latch adds its hooks alongside your existing settings. Running
-setup again keeps the file unchanged. The first cloud prompt downloads
-and verifies the Latch binary.
+updates. Latch adds its hooks alongside your existing settings. The first
+cloud prompt downloads and verifies the Latch binary.
+
+The hooks stay on the version that installed them. To move to a newer one,
+update Latch, run the same command, and commit the file. Your own hooks and
+changed timeouts stay. This upgrade needs v0.3.0 or later.
 
 | Where your session runs | Start here | Latch verification |
 | --- | --- | --- |

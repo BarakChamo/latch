@@ -30,6 +30,7 @@ Commands come from [package scripts](/docs/project-scripts),
 ### How Latch detects changes
 
 - **Already-dirty files.** A file triggers a check only if it changes during the event. When Latch can’t compare Git-visible changes reliably, it runs the commands without change-based filters.
+- **Large files.** From v0.3.0, files of 4 MB or more are compared by size and modification time. Rewriting one with the same contents counts as a change.
 - **Repeated stops.** In Claude Code, Codex, Copilot CLI, OpenCode, and Pi, a second stop without a new prompt only checks what changed since the last one.
 - **File filters.** Use [path or extension filters](/docs/configuration#examples) to run checks only for matching changes. Paths are relative to the Git worktree root.
 - **Git worktrees.** Each linked worktree has its own baseline, even inside the main checkout. Changes in an untracked nested checkout stay outside the parent’s check. Start your harness in the directory where the checks should run.

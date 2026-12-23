@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 use std::io::{self, Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Output, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
@@ -300,8 +301,14 @@ fn utf8_prefix(text: &str, limit: usize) -> &str {
 
 /// Runs entries in order with one report. A launch error counts as a failure, and so does a
 /// command left without time because earlier ones used what the hook's commands share.
-pub(crate) fn run(directory: &Path, entries: Vec<HookEntry>, reader: Reader) -> Report {
-    run_within(directory, entries, reader, Timeout::default())
+/// Setting `stop` kills the running command and starts no more, leaving a partial report.
+pub(crate) fn run(
+    directory: &Path,
+    entries: Vec<HookEntry>,
+    reader: Reader,
+    stop: &AtomicBool,
+) -> Report {
+    run_within(directory, entries, reader, Timeout::default(), stop)
 }
 
 /// `run` with an explicit default limit.
@@ -310,6 +317,7 @@ fn run_within(
     entries: Vec<HookEntry>,
     reader: Reader,
     default: Timeout,
+    stop: &AtomicBool,
 ) -> Report {
     let limits = Limits {
         default: (reader != Reader::Terminal).then_some(default.seconds()),
@@ -321,6 +329,7 @@ fn run_within(
                 .fold(default.seconds(), u64::max)
         }),
         started: Instant::now(),
+        stop,
     };
     let mut report = Report {
         failed: false,
@@ -335,14 +344,15 @@ fn run_within(
     report
 }
 
-/// Seconds that bound the commands of one run. `None` means no limit.
-struct Limits {
+/// What bounds the commands of one run. The numbers are seconds, and `None` means no limit.
+struct Limits<'a> {
     default: Option<u64>,
     shared: Option<u64>,
     started: Instant,
+    stop: &'a AtomicBool,
 }
 
-impl Limits {
+impl Limits<'_> {
     /// The time a command may take and how a report describes that limit, or an error when
     /// the commands before it left none.
     fn next(&self, configured: Option<Timeout>) -> io::Result<Option<(Duration, String)>> {
@@ -377,11 +387,14 @@ fn run_entry(
     directory: &Path,
     entry: HookEntry,
     reader: Reader,
-    limits: &Limits,
+    limits: &Limits<'_>,
     report: &mut Report,
     number: &mut usize,
 ) {
     for command in entry.commands {
+        if limits.stop.load(Ordering::Relaxed) {
+            break;
+        }
         *number += 1;
         let (program, arguments) = command
             .split_first()
@@ -393,7 +406,8 @@ fn run_entry(
         let directory = nested.as_deref().unwrap_or(directory);
         let result = limits.next(entry.timeout).and_then(|limit| {
             let (limit, text) = limit.unzip();
-            let (output, timed_out) = execute(directory, program, arguments, limit, reader)?;
+            let (output, timed_out) =
+                execute(directory, program, arguments, limit, reader, limits.stop)?;
             Ok((output, text.filter(|_| timed_out)))
         });
         let (outcome, timed_out) = match result {
@@ -423,7 +437,7 @@ fn run_entry(
     }
 }
 
-/// Runs one command in its own process group and kills the group at any deadline.
+/// Runs one command in its own process group and kills the group at any deadline or on `stop`.
 /// Returns the captured output and whether the deadline passed.
 fn execute(
     directory: &Path,
@@ -431,6 +445,7 @@ fn execute(
     arguments: &[String],
     limit: Option<Duration>,
     reader: Reader,
+    stop: &AtomicBool,
 ) -> io::Result<(Output, bool)> {
     // File-backed streams let the deadline loop poll without draining pipes.
     let mut stdout = tempfile::tempfile()?;
@@ -458,11 +473,11 @@ fn execute(
         rustix::process::Pid::from_child(&child)
             .as_raw_nonzero()
             .get(),
-        std::sync::atomic::Ordering::SeqCst,
+        Ordering::SeqCst,
     );
-    let waited = wait_until(&mut child, limit.map(|limit| Instant::now() + limit));
+    let waited = wait_until(&mut child, limit.map(|limit| Instant::now() + limit), stop);
     #[cfg(unix)]
-    ACTIVE_GROUP.store(0, std::sync::atomic::Ordering::SeqCst);
+    ACTIVE_GROUP.store(0, Ordering::SeqCst);
     let (status, timed_out) = waited?;
     let read = |file: &mut std::fs::File| -> io::Result<Vec<u8>> {
         let mut bytes = Vec::new();
@@ -478,12 +493,20 @@ fn execute(
     Ok((output, timed_out))
 }
 
-fn wait_until(child: &mut Child, deadline: Option<Instant>) -> io::Result<(ExitStatus, bool)> {
+fn wait_until(
+    child: &mut Child,
+    deadline: Option<Instant>,
+    stop: &AtomicBool,
+) -> io::Result<(ExitStatus, bool)> {
     // Short waits first, so a fast command does not pay a whole poll interval.
     let mut pause = Duration::from_micros(200);
     loop {
         match child.try_wait() {
             Ok(Some(status)) => return Ok((status, false)),
+            Ok(None) if stop.load(Ordering::Relaxed) => {
+                kill(child);
+                return Ok((child.wait()?, false));
+            }
             Ok(None) if deadline.is_none_or(|deadline| Instant::now() < deadline) => {
                 std::thread::sleep(pause);
                 pause = (pause * 2).min(POLL_INTERVAL);
@@ -532,7 +555,7 @@ fn stop_checks_on_signal() {
         };
         std::thread::spawn(move || {
             for signal in signals.forever() {
-                kill_group(ACTIVE_GROUP.load(std::sync::atomic::Ordering::SeqCst));
+                kill_group(ACTIVE_GROUP.load(Ordering::SeqCst));
                 let _ = signal_hook::low_level::emulate_default_handler(signal);
             }
         });
@@ -558,6 +581,7 @@ mod tests {
             &["-c".into(), script.into()],
             Some(Duration::from_secs(1)),
             Reader::Hook,
+            &AtomicBool::new(false),
         )
         .unwrap();
         assert!(timed_out);
@@ -607,6 +631,7 @@ mod tests {
             &["-c".into(), "echo out; echo err >&2; exit 3".into()],
             Some(Duration::from_secs(100)),
             Reader::Hook,
+            &AtomicBool::new(false),
         )
         .unwrap();
         assert!(!timed_out);
@@ -623,7 +648,13 @@ mod tests {
         std::fs::write(directory.path().join("latch.json"), config).unwrap();
         let entries = load(directory.path(), HookName::TurnEnd).unwrap().unwrap();
         let limit = Timeout::try_from(2).unwrap();
-        let report = run_within(directory.path(), entries.into_vec(), reader, limit);
+        let report = run_within(
+            directory.path(),
+            entries.into_vec(),
+            reader,
+            limit,
+            &AtomicBool::new(false),
+        );
         (
             report.message(directory.path()),
             directory.path().join("ran").exists(),

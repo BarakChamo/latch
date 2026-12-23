@@ -694,6 +694,93 @@ fn cloud_setup_merges_existing_hooks_and_leaves_reruns_unchanged() {
 }
 
 #[test]
+fn cloud_setup_upgrades_older_hooks_and_keeps_their_settings() {
+    use serde_json::{Value, json};
+
+    for (host, path, prompt, edit, timeout) in [
+        (
+            "claude",
+            ".claude/settings.json",
+            "/hooks/UserPromptSubmit/0/hooks/0",
+            "/hooks/PostToolUse/0",
+            "/hooks/0/timeout",
+        ),
+        (
+            "copilot",
+            ".github/hooks/latch.json",
+            "/hooks/userPromptSubmitted/0",
+            "/hooks/postToolUse/0",
+            "/timeoutSec",
+        ),
+        (
+            "openhands",
+            ".openhands/hooks.json",
+            "/user_prompt_submit/0/hooks/0",
+            "/post_tool_use/0",
+            "/hooks/0/timeout",
+        ),
+    ] {
+        let project = tempfile::tempdir().unwrap();
+        let git = Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(project.path())
+            .status();
+        assert!(git.unwrap().success());
+        let settings = project.path().join(path);
+        let install = || {
+            Command::new(env!("CARGO_BIN_EXE_latch"))
+                .args(["install", "cloud", host])
+                .current_dir(project.path())
+                .output()
+                .unwrap()
+        };
+        assert!(install().status.success());
+        let current = fs::read_to_string(&settings).unwrap();
+
+        // Given hooks from v0.1.6, which did not watch shell calls, with a custom timeout
+        let older = current
+            .replace(env!("CARGO_PKG_VERSION"), "0.1.6")
+            .replace("--proto-redir", "--old-option")
+            .replace("|Bash", "")
+            .replace("|bash", "");
+        let mut older: Value = serde_json::from_str(&older).unwrap();
+        *older.pointer_mut(&format!("{edit}{timeout}")).unwrap() = json!(75);
+        fs::write(&settings, older.to_string()).unwrap();
+
+        // When setup runs again
+        let output = install();
+
+        // Then only the hook commands and matchers move to this version
+        assert!(output.status.success(), "{host}: {output:?}");
+        let mut expected: Value = serde_json::from_str(&current).unwrap();
+        *expected.pointer_mut(&format!("{edit}{timeout}")).unwrap() = json!(75);
+        let upgraded: Value = serde_json::from_slice(&fs::read(&settings).unwrap()).unwrap();
+        assert_eq!(upgraded, expected, "{host}");
+
+        // Given hooks from a newer version, or a prompt hook someone rewrote, then setup refuses
+        let newer = current.replace(env!("CARGO_PKG_VERSION"), "99.0.0");
+        let mut rewritten = older.clone();
+        let place = match host {
+            "copilot" => format!("{prompt}/bash"),
+            _ => format!("{prompt}/command"),
+        };
+        let script = rewritten.pointer(&place).unwrap().as_str().unwrap();
+        *rewritten.pointer_mut(&place).unwrap() = json!(format!("export TOKEN=1; {script}"));
+        for (contents, reason) in [
+            (newer, "newer Latch (99.0.0)"),
+            (rewritten.to_string(), "different Latch hook"),
+        ] {
+            fs::write(&settings, &contents).unwrap();
+            let output = install();
+            assert_eq!(output.status.code(), Some(1), "{host}: {output:?}");
+            let error = String::from_utf8_lossy(&output.stderr);
+            assert!(error.contains(reason), "{host}: {error}");
+            assert_eq!(fs::read_to_string(&settings).unwrap(), contents);
+        }
+    }
+}
+
+#[test]
 fn cloud_setup_leaves_invalid_settings_untouched() {
     let project = tempfile::tempdir().unwrap();
     assert!(
