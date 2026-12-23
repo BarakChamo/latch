@@ -310,7 +310,7 @@ With Latch v0.1.3 or later, set `"turn_end_feedback": "continue_once"` at the
 top level of `latch.json`. On supported agents, this delivers the failed
 turn-end report automatically and gives the agent one chance to respond
 without another message from you. From v0.2.0, when the agent stops again
-Latch rechecks once and reports the result. Grok Build requires Latch v0.1.4
+Latch rechecks once and reports the result, except in OpenCode and Pi. Grok Build requires Latch v0.1.4
 or later for this option.
 
 [Supported agents and how they receive failures](docs/usage.md#act-on-a-turn-end-failure)

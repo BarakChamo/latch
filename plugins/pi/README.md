@@ -19,5 +19,6 @@ and pass its `plugins/pi` directory to `pi install`.
 Latch adds diagnostics to results from Pi's `edit` and `write` tools.
 Turn-end reports enter session history. With `continue_once` enabled, Pi can
 respond once without another user message or an automatic recheck. The
-plugin also registers `mcp__latch__run_turn_end` and
+plugin also registers `mcp__latch__setup_checks`,
+`mcp__latch__run_turn_end`, and
 `mcp__latch__search_output`. [Quickstart](https://barakchamo.github.io/latch/docs/quickstart/)

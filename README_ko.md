@@ -148,7 +148,7 @@ OpenHands CLI를 사용하는 경우 [독립형 Latch 바이너리를 설치](ht
 
 명령 하나는 문자열로, 여러 명령은 인수 배열을 중첩해 지정하세요. [명령 문법](docs/usage.md#command-syntax)
 
-파일을 직접 만들거나 `npx latch-hooks config init`을 실행하세요. 프로젝트에서 쓰는 도구에 맞는 검사를 제안합니다. 명시적으로 지정한 명령과 자동으로 찾은 스크립트는 함께 사용할 수 있습니다.
+파일을 직접 만들거나 `npx latch-hooks config init`을 실행하세요. 프로젝트에서 쓰는 도구에 맞는 검사를 제안합니다. Latch v0.5.0 이상에서는 에이전트에 Latch 설정을 요청할 수도 있습니다. 명시적으로 지정한 명령과 자동으로 찾은 스크립트는 함께 사용할 수 있습니다.
 
 프로젝트에서 에이전트를 시작하고 검사에 실패할 만한 편집을 요청하세요. 사용하는 환경에서 다음 프롬프트에 보고서를 전달한다면, 턴이 끝난 뒤 같은 세션에서 후속 메시지를 보내세요. 에이전트에 `latch_status`를 호출하도록 요청해 Latch가 검사를 실행했는지, 건너뛰었는지 확인하세요. 확인 후에는 테스트용 편집을 되돌립니다. 통과한 검사는 출력하지 않습니다.
 [빠른 시작](https://barakchamo.github.io/latch/docs/quickstart/#run-your-first-check) · [실행 가능한 예제](examples/)
@@ -184,9 +184,21 @@ AssertionError: expected 'Hi, Latch!' to be 'Hello, Latch!'
 Saved log: …/r-kgMl3D6EnjseUc7Nal1Wgf8Z.log
 ```
 
-저장된 로그를 열면 테스트를 다시 실행하지 않고 전체 출력을 확인할 수 있습니다. `tail`은 표준 출력과 표준 오류 각각의 마지막 줄을 보여 줍니다. `failure_output`을 지정하지 않으면 기본 발췌본을 표시합니다.
+저장된 로그를 열면 테스트를 다시 실행하지 않고 전체 출력을 확인할 수 있습니다. `tail`은 표준 출력과 표준 오류 각각의 마지막 줄을 보여 줍니다. `excerpt`는 앞부분을 보여 줍니다. v0.3.0부터 기본값은 `compact`입니다.
 
 [실행 가능한 필터 예제](examples/filters/) · [실패 출력 모드](https://barakchamo.github.io/latch/docs/configuration/#failure-output-modes)
+
+### 이미 실패가 있는 프로젝트
+
+Latch v0.5.0 이상에서는 에이전트가 작업을 시작하기 전부터 있던 실패를 보고서에서 제외해 새로운 실패를 쉽게 찾을 수 있습니다.
+
+```json
+{
+  "defaults": { "failures": "new_in_session" }
+}
+```
+
+이전 실행, 현재 턴 또는 `latch baseline`으로 저장한 기준과 비교할 수도 있습니다. [새로운 실패만 보고하기](https://barakchamo.github.io/latch/docs/configuration/#report-only-new-failures)
 
 ### 에이전트가 실패에 대응할 기회 주기
 

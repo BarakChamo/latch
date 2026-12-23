@@ -31,6 +31,9 @@ Copilot may omit a tool-call ID from command-hook payloads. Latch pairs
 those calls by tool name and arguments and runs the check if pairing is
 ambiguous.
 
+To create a `latch.json`, ask your agent to "set up Latch". It calls the
+bundled `setup_checks` tool.
+
 The bundled `run_turn_end` tool takes the absolute `project_directory` from
 the agent and runs all configured turn-end checks there. Copilot starts the
 tool in the plugin directory. The

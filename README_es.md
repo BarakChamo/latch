@@ -148,7 +148,7 @@ Por ejemplo, si `make lint` ya funciona en tu proyecto, crea este `latch.json` e
 
 Usa una cadena para un solo comando o listas anidadas de argumentos para varios comandos. [Sintaxis de los comandos](docs/usage.md#command-syntax)
 
-Puedes crear el archivo a mano o ejecutar `npx latch-hooks config init`, que propone comprobaciones según las herramientas de tu proyecto. Puedes combinar comandos explícitos con los scripts detectados automáticamente.
+Puedes crear el archivo a mano o ejecutar `npx latch-hooks config init`, que propone comprobaciones según las herramientas de tu proyecto. Con Latch v0.5.0 o posterior, también puedes pedirle a tu agente que configure Latch. Puedes combinar comandos explícitos con los scripts detectados automáticamente.
 
 Inicia el agente en tu proyecto y pídele que haga una edición que provoque un fallo. Si tu entorno entrega el informe en el siguiente mensaje, espera a que termine el turno y envía un mensaje en la misma sesión. Pídele al agente que llame a `latch_status` para comprobar si Latch ejecutó las comprobaciones o las omitió. Deshaz el cambio de prueba. Las comprobaciones que pasan no generan salida.
 [Guía de inicio rápido](https://barakchamo.github.io/latch/docs/quickstart/#run-your-first-check) · [Ejemplos ejecutables](examples/)
@@ -184,9 +184,21 @@ AssertionError: expected 'Hi, Latch!' to be 'Hello, Latch!'
 Saved log: …/r-kgMl3D6EnjseUc7Nal1Wgf8Z.log
 ```
 
-Abre el registro guardado para leer la salida completa sin volver a ejecutar las pruebas. Usa `tail` para ver las últimas líneas de cada flujo de salida, o deja `failure_output` sin definir para ver el extracto predeterminado.
+Abre el registro guardado para leer la salida completa sin volver a ejecutar las pruebas. Usa `tail` para ver las últimas líneas de cada flujo de salida, o `excerpt` para ver el principio. Desde la v0.3.0, el modo predeterminado es `compact`.
 
 [Ejemplo ejecutable de filtros](examples/filters/) · [Modos de salida de fallos](https://barakchamo.github.io/latch/docs/configuration/#failure-output-modes)
+
+### Proyectos que ya tienen fallos
+
+Con Latch v0.5.0 o posterior, los informes pueden omitir los fallos que ya existían antes de que el agente empezara, para que destaquen los nuevos.
+
+```json
+{
+  "defaults": { "failures": "new_in_session" }
+}
+```
+
+También puedes comparar con la última ejecución, el turno actual o un punto de referencia guardado con `latch baseline`. [Informar solo de los fallos nuevos](https://barakchamo.github.io/latch/docs/configuration/#report-only-new-failures)
 
 ### Darle al agente una oportunidad de actuar ante un fallo
 

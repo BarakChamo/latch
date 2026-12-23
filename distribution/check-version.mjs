@@ -34,7 +34,7 @@ test("a bump updates everything except notes about when a feature arrived", () =
         .filter((line) => old.test(line))
         .map((line) => `${file}: ${line.slice(0, 200)}`));
     // What is left describes history, such as "From v0.3.0" or "v0.3.0 or later".
-    assert.deepEqual(stale.filter((line) => !/(from|since|before|needs) v|or later/i.test(line)), []);
+    assert.deepEqual(stale.filter((line) => !/(from|since|before|needs) v|or later|o posterior|以降|이상|或更高版本/i.test(line)), []);
     // The packager rejects a mismatch between the crate, lockfile, manifests, and downloads.
     assert.match(readFileSync(join(copy, "plugins/codex/bin/latch"), "utf8"), /version='99\.0\.0'/);
     assert.match(readFileSync(join(copy, "apps/docs/public/downloads/claude/settings.json"), "utf8"), /v99\.0\.0/);

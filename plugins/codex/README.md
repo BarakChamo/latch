@@ -42,6 +42,9 @@ the diagnostics and lets the turn finish. The next prompt in the same session an
 directory receives the saved failure once. The stop and post-tool hooks
 allow up to 120 seconds for validation.
 
+To create a `latch.json`, ask your agent to "set up Latch". It calls the
+bundled `setup_checks` tool.
+
 The bundled `run_turn_end` tool runs the same checks on demand. It takes the project’s absolute
 path and returns failure diagnostics as a tool result visible to the agent.
 Codex may ask for approval because the configured commands can modify files.

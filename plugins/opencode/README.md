@@ -24,5 +24,5 @@ Latch adds diagnostics to results from `edit`, `write`, and the native patch
 tool. By default, the model gets failed turn-end reports on the next prompt.
 With `continue_once`, OpenCode v2 gives the agent one chance to respond
 without another user message or an automatic recheck. The plugin exposes
-`run_turn_end` and `search_output` through MCP.
+`setup_checks`, `run_turn_end`, and `search_output` through MCP.
 [Quickstart](https://barakchamo.github.io/latch/docs/quickstart/)

@@ -15,6 +15,7 @@ detail. [CLI reference](/docs/cli#commands)
 | Latch reports that a command couldn’t start | [A command failed to launch](#a-command-failed-to-launch) |
 | Your agent can’t call a Latch tool | [Tool availability](#the-agent-cannot-find-the-latch-tool) |
 | Your check fails but the agent doesn’t see it | [Turn-end delivery](#a-turn-end-failure-is-missing-from-the-chat) |
+| Reports hide a failure, or repeat an old one | [New and known failures](#a-report-hides-or-repeats-a-failure) |
 
 ## The release download returns 404
 
@@ -51,7 +52,7 @@ runner or tool, then start your harness from a terminal that can find it.
 
 Start a new harness session with the plugin installed. If you installed the
 CLI separately, verify that the session can launch `latch`. The plugin exposes
-[`run_turn_end`](/docs/plugins#run-checks-from-chat) through a local MCP server.
+[its tools](/docs/plugins) through a local MCP server.
 
 ## A turn-end failure is missing from the chat
 
@@ -60,3 +61,17 @@ Some integrations pass the report to the model on your next prompt in the
 same session and project. With [`continue_once`](/docs/hooks#act-on-a-turn-end-failure)
 enabled on a supported agent, it receives the failure automatically. Run
 `latch explain turn_end` from the project directory to confirm the setting.
+
+## A report hides or repeats a failure
+
+This applies when `failures` is set to report only new failures.
+
+- **To see everything,** run `latch run turn_end`, which always shows every
+  failure, or open the log that the report links to.
+- **If a failure is wrongly treated as known,** fix it and run `latch baseline`
+  again, or set `failures` to `"all"`.
+- **If old failures come back as new,** use the tool's normal output instead of
+  a one-line JSON format.
+  [How failures are compared](/docs/configuration#how-failures-are-compared)
+- **If a package in a monorepo has no baseline,** run `latch baseline` inside
+  that package. The report names it.

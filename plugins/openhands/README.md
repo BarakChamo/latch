@@ -19,8 +19,8 @@ committing the configuration.
 Latch runs `after_edit` after changes from the native file editor and
 `turn_end` on changed turns. Reports appear on the next user prompt in the
 same conversation. Failed checks leave the turn finished. The MCP server
-exposes `run_turn_end` and `search_output`, both with an absolute project
-directory.
+exposes `setup_checks`, `run_turn_end`, and `search_output`, each with an
+absolute project directory.
 
 Start a new conversation in the project after installation. To uninstall,
 remove the Latch entries from the workspace hook file and remove the
