@@ -7,31 +7,14 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fmt, fs, io,
-    io::Write,
     path::{Path, PathBuf},
 };
 
-const CONFIG_FILENAME: &str = "latch.json";
-const STARTER: &str = r#"{
-  "$schema": "https://raw.githubusercontent.com/BarakChamo/latch/main/latch.schema.json",
-  "defaults": {
-    "on_success": "silent",
-    "on_failure": "collect"
-  }
-}
-"#;
-
-/// Creates a starter without replacing an existing configuration or disabling discovery.
-pub(crate) fn initialize(directory: &Path) -> io::Result<()> {
-    let mut starter = tempfile::NamedTempFile::new_in(directory)?;
-    starter.write_all(STARTER.as_bytes())?;
-    let path = directory.join(CONFIG_FILENAME);
-    match_target_mode(starter.as_file(), &path)?;
-    starter
-        .persist_noclobber(path)
-        .map_err(|error| error.error)?;
-    Ok(())
-}
+pub(crate) const CONFIG_FILENAME: &str = "latch.json";
+/// The argument that stands for the changed files a hook object matched.
+pub(crate) const CHANGED_FILES: &str = "{changed_files}";
+/// Keeps an expanded command under the 32 KiB that Windows allows.
+const CHANGED_FILES_BYTES: usize = 24 * 1024;
 
 /// Gives a staged replacement the target's permissions, or 0644 for a new Unix file,
 /// because temporary files start owner-only.
@@ -226,6 +209,7 @@ struct EntryConfig {
     tail_lines: Option<TailLines>,
     rtk_filter: Option<RtkFilter>,
     timeout: Option<Timeout>,
+    parallel: Option<bool>,
 }
 
 #[derive(Default, Deserialize)]
@@ -238,6 +222,7 @@ struct Settings {
     tail_lines: Option<TailLines>,
     rtk_filter: Option<RtkFilter>,
     timeout: Option<Timeout>,
+    parallel: Option<bool>,
 }
 
 #[derive(Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -374,6 +359,8 @@ pub(crate) struct HookEntry {
     pub(crate) rtk_filter: RtkFilter,
     /// `None` leaves the limit to whoever runs the command.
     pub(crate) timeout: Option<Timeout>,
+    /// Whether the commands start together instead of in order.
+    pub(crate) parallel: bool,
     pub(crate) filters: PathFilters,
     pub(crate) commands: Vec<Vec<String>>,
     /// The nested config directory, relative to the project root, that the commands run in.
@@ -382,7 +369,63 @@ pub(crate) struct HookEntry {
 
 impl HookEntry {
     pub(crate) fn needs_comparison(&self) -> bool {
-        self.when == When::WorkspaceChanged || self.filters.is_set()
+        self.when == When::WorkspaceChanged
+            || self.filters.is_set()
+            || self
+                .commands
+                .iter()
+                .flatten()
+                .any(|argument| argument == CHANGED_FILES)
+    }
+
+    /// Replaces `CHANGED_FILES` with the matching files that still exist, relative to `base`,
+    /// the directory the commands run in. `changed` is relative to `root`. A command left
+    /// without files is dropped, and `None` means that left none.
+    ///
+    /// A list that is too long or not Unicode stays unreplaced, which runs the whole directory.
+    pub(crate) fn with_changed_files(
+        mut self,
+        root: &Path,
+        base: &Path,
+        changed: &[PathBuf],
+    ) -> Option<Self> {
+        let uses_files =
+            |command: &Vec<String>| command.iter().any(|argument| argument == CHANGED_FILES);
+        if !self.commands.iter().any(uses_files) {
+            return Some(self);
+        }
+        let files: Option<Vec<String>> = changed
+            .iter()
+            .filter(|path| self.filters.matches(path))
+            .map(|path| root.join(path))
+            .filter(|path| path.is_file())
+            .filter_map(|path| path.strip_prefix(base).map(Path::to_path_buf).ok())
+            .map(|path| {
+                let path = path.to_str()?;
+                // A leading dash would be read as an option.
+                Some(match path.starts_with('-') {
+                    true => format!("./{path}"),
+                    false => path.to_owned(),
+                })
+            })
+            .collect();
+        let Some(files) = files else {
+            return Some(self);
+        };
+        if files.is_empty() {
+            self.commands.retain(|command| !uses_files(command));
+        } else if files.iter().map(|file| file.len() + 1).sum::<usize>() <= CHANGED_FILES_BYTES {
+            for command in &mut self.commands {
+                *command = std::mem::take(command)
+                    .into_iter()
+                    .flat_map(|argument| match argument == CHANGED_FILES {
+                        true => files.clone(),
+                        false => vec![argument],
+                    })
+                    .collect();
+            }
+        }
+        (!self.commands.is_empty()).then_some(self)
     }
 }
 
@@ -419,6 +462,7 @@ pub(crate) enum ConfigError {
     ConflictingLists,
     InvalidCommand(HookName, usize),
     InvalidCommandQuoting(HookName),
+    InvalidChangedFiles(HookName, usize),
     EmptyFilter(HookName, &'static str),
     InvalidPath(HookName, String),
     CompilePaths(HookName, globset::Error),
@@ -476,6 +520,11 @@ impl fmt::Display for ConfigError {
             Self::InvalidCommand(name, number) => write!(
                 formatter,
                 "command {number} for {} in latch.json needs a nonempty executable and arguments without NUL bytes",
+                name.name()
+            ),
+            Self::InvalidChangedFiles(name, number) => write!(
+                formatter,
+                "command {number} for {} in latch.json must use {CHANGED_FILES} as a whole argument after the executable",
                 name.name()
             ),
             Self::InvalidCommandQuoting(name) => write!(
@@ -584,7 +633,8 @@ pub(crate) fn load_nested(
     selected: HookName,
     changed: &[PathBuf],
 ) -> Result<Vec<HookEntry>, ConfigError> {
-    let entries = load(&root.join(directory), selected)
+    let folder = root.join(directory);
+    let entries = load(&folder, selected)
         .map_err(|error| ConfigError::Nested(directory.to_path_buf(), Box::new(error)))?;
     Ok(entries
         .map(HookEntries::into_vec)
@@ -593,6 +643,7 @@ pub(crate) fn load_nested(
         .filter(|entry| {
             !entry.filters.is_set() || changed.iter().any(|path| entry.filters.matches(path))
         })
+        .filter_map(|entry| entry.with_changed_files(&folder, &folder, changed))
         .map(|entry| HookEntry {
             directory: Some(directory.to_path_buf()),
             ..entry
@@ -636,6 +687,14 @@ pub(crate) fn is_configured(directory: &Path) -> bool {
             !matches!(load_with_source(directory, name),
                 Ok(loaded) if loaded.entries.is_none() && loaded.nested.is_none())
         })
+}
+
+/// Whether a Git project has neither a `latch.json` nor scripts for Latch. A folder outside Git
+/// is often not a project, and an existing file without checks can be deliberate.
+pub(crate) fn needs_setup(directory: &Path) -> bool {
+    checkout(directory).is_some()
+        && !directory.join(CONFIG_FILENAME).exists()
+        && !is_configured(directory)
 }
 
 /// Hashes what defines commands so a turn can detect config written during it.
@@ -810,6 +869,7 @@ fn resolve(
             .or_else(|| defaults.rtk_filter.clone())
             .unwrap_or_default(),
         timeout: hook.timeout.or(defaults.timeout),
+        parallel: hook.parallel.or(defaults.parallel).unwrap_or_default(),
         filters,
         commands,
         directory: None,
@@ -882,6 +942,11 @@ fn validate_commands(name: HookName, commands: &[Vec<String>]) -> Result<(), Con
             || command.iter().any(|argument| argument.contains('\0'))
         {
             return Err(ConfigError::InvalidCommand(name, index + 1));
+        }
+        if command.iter().enumerate().any(|(position, argument)| {
+            argument.contains(CHANGED_FILES) && (position == 0 || argument != CHANGED_FILES)
+        }) {
+            return Err(ConfigError::InvalidChangedFiles(name, index + 1));
         }
     }
     Ok(())

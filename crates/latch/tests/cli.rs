@@ -851,3 +851,211 @@ fn a_package_uses_the_manager_of_the_workspace_around_it() {
     fs::write(package.join("package-lock.json"), "{}").unwrap();
     assert_eq!(manager(), "npm");
 }
+
+#[cfg(unix)]
+#[test]
+fn parallel_commands_overlap_and_report_in_config_order() {
+    // Each command finishes only once the other has started. The second finishes first.
+    let config = serde_json::json!({"hooks": {"turn_end": {
+        "parallel": true,
+        "timeout": 5,
+        "commands": [
+            ["sh", "-c", "touch a; until [ -e done ]; do sleep 0.01; done; echo first; exit 3"],
+            ["sh", "-c", "until [ -e a ]; do sleep 0.01; done; touch done; echo second; exit 4"],
+        ]
+    }}});
+    let output = run_latch(Some(&config.to_string()));
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.stdout, b"first\nsecond\n");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let [first, second] = [
+        "command 1 (\"sh\") failed: exit status: 3",
+        "command 2 (\"sh\") failed: exit status: 4",
+    ]
+    .map(|line| stderr.find(line).unwrap_or_else(|| panic!("{stderr}")));
+    assert!(first < second, "{stderr}");
+}
+
+#[cfg(unix)]
+#[test]
+fn stopping_latch_stops_every_parallel_command() {
+    let project = tempfile::tempdir().unwrap();
+    let config = serde_json::json!({"defaults": {"parallel": true}, "hooks": {"turn_end": {"commands": [
+        ["sh", "-c", "echo $$ > one.tmp; mv one.tmp one; sleep 30"],
+        ["sh", "-c", "echo $$ > two.tmp; mv two.tmp two; sleep 30"],
+    ]}}});
+    fs::write(project.path().join("latch.json"), config.to_string()).unwrap();
+    let mut latch = Command::new(env!("CARGO_BIN_EXE_latch"))
+        .current_dir(project.path())
+        .spawn()
+        .unwrap();
+    let within = |what: &str, ready: &dyn Fn() -> bool| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !ready() {
+            assert!(std::time::Instant::now() < deadline, "{what}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    };
+    let files = ["one", "two"].map(|name| project.path().join(name));
+    within("both commands start", &|| {
+        files.iter().all(|file| file.exists())
+    });
+    let signal = |arguments: &[&str]| {
+        Command::new("kill")
+            .args(arguments)
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    assert!(signal(&["-TERM", &latch.id().to_string()]));
+    assert!(!latch.wait().unwrap().success());
+    for file in files {
+        let pid = fs::read_to_string(file).unwrap();
+        within("the command stops", &|| !signal(&["-0", pid.trim()]));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_direct_run_checks_the_whole_directory_in_place_of_changed_files() {
+    let output = run_latch(Some(
+        r#"{"defaults":{"on_success":"output"},"commands":[["echo","lint","{changed_files}"]]}"#,
+    ));
+    assert_eq!(output.stdout, b"lint .\n", "{output:?}");
+}
+
+#[test]
+fn changed_files_must_be_a_whole_argument() {
+    for command in [
+        serde_json::json!(["lint", "--files={changed_files}"]),
+        serde_json::json!(["{changed_files}"]),
+    ] {
+        let config = serde_json::json!({"hooks": {"turn_end": {"commands": [command]}}});
+        let output = run_latch(Some(&config.to_string()));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(
+            stderr.contains(
+                "command 1 for turn_end in latch.json must use {changed_files} as a whole argument"
+            ),
+            "{stderr}"
+        );
+    }
+}
+
+/// Runs `latch config init` in a project with `files` and returns its output and the hooks written.
+fn init_project(files: &[(&str, &str)]) -> (String, serde_json::Value) {
+    let project = tempfile::tempdir().unwrap();
+    for (name, contents) in files {
+        fs::write(project.path().join(name), contents).unwrap();
+    }
+    let latch = |args: &[&str]| {
+        let output = Command::new(env!("CARGO_BIN_EXE_latch"))
+            .current_dir(project.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        String::from_utf8(output.stdout).unwrap()
+    };
+    let printed = latch(&["config", "init"]);
+    // The written file must load.
+    latch(&["explain", "after_edit"]);
+    latch(&["explain", "turn_end"]);
+    let config = fs::read(project.path().join("latch.json")).unwrap();
+    let config: serde_json::Value = serde_json::from_slice(&config).unwrap();
+    (printed, config["hooks"].clone())
+}
+
+#[test]
+fn config_init_suggests_the_checks_a_javascript_project_already_has() {
+    let (printed, hooks) = init_project(&[
+        ("pnpm-lock.yaml", ""),
+        (
+            "package.json",
+            r#"{"devDependencies":{"eslint":"9"},"scripts":{
+                "test":"vitest run","lint":"eslint .","typecheck":"tsc","dev":"vite"}}"#,
+        ),
+    ]);
+    assert_eq!(
+        hooks,
+        serde_json::json!({
+            "after_edit": [{
+                "extensions": ["js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"],
+                "commands": [["pnpm", "exec", "eslint", "{changed_files}"]],
+            }],
+            "turn_end": [{"commands": [
+                ["pnpm", "run", "lint"], ["pnpm", "run", "typecheck"], ["pnpm", "run", "test"]
+            ]}],
+        })
+    );
+    assert!(
+        printed.contains("after_edit: pnpm exec eslint {changed_files}"),
+        "{printed}"
+    );
+    assert!(
+        printed.contains("turn_end: pnpm run typecheck"),
+        "{printed}"
+    );
+    assert!(printed.contains("latch run turn_end"), "{printed}");
+}
+
+#[test]
+fn config_init_leaves_out_scripts_that_cannot_work_as_checks() {
+    let (_, hooks) = init_project(&[(
+        "package.json",
+        r#"{"scripts":{"lint":"eslint . --fix","typecheck":"tsc --watch",
+            "test":"echo \"Error: no test specified\" && exit 1"}}"#,
+    )]);
+    assert!(hooks.is_null(), "{hooks}");
+}
+
+#[test]
+fn config_init_suggests_python_rust_and_go_checks_together() {
+    let (_, hooks) = init_project(&[
+        ("uv.lock", ""),
+        (
+            "pyproject.toml",
+            "[tool.ruff]\n[dependency-groups]\ndev = [\"pytest>=8\"]\n",
+        ),
+        ("Cargo.toml", "[workspace]\n"),
+        ("go.mod", "module example\n"),
+    ]);
+    assert_eq!(
+        hooks,
+        serde_json::json!({
+            "after_edit": [{
+                "extensions": ["py", "pyi"],
+                "commands": [["uv", "run", "ruff", "check", "--force-exclude", "{changed_files}"]],
+            }],
+            "turn_end": [{"commands": [
+                ["uv", "run", "pytest", "-q"],
+                ["cargo", "fmt", "--all", "--", "--check"],
+                ["cargo", "test", "--workspace", "--quiet"],
+                ["go", "vet", "./..."],
+                ["go", "test", "./..."],
+            ]}],
+        })
+    );
+}
+
+#[test]
+fn config_init_does_not_repeat_checks_that_project_scripts_already_run() {
+    let (printed, hooks) = init_project(&[(
+        "package.json",
+        r#"{"scripts":{"hook:turnend":"npm run lint","lint":"eslint ."}}"#,
+    )]);
+    assert!(hooks.is_null(), "{hooks}");
+    assert!(
+        printed.contains("turn_end: npm run hook:turnend"),
+        "{printed}"
+    );
+}
+
+#[test]
+fn config_init_says_when_it_found_nothing_to_run() {
+    let (printed, hooks) = init_project(&[]);
+    assert!(hooks.is_null(), "{hooks}");
+    assert!(printed.contains("Found no checks"), "{printed}");
+}

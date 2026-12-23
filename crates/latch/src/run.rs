@@ -1,7 +1,7 @@
-//! Runs configured commands sequentially and preserves their individual outcomes.
+//! Runs configured commands in order or together and preserves their individual outcomes.
 
 use crate::config::{
-    FailureOutput, HookEntry, OnFailure, OnSuccess, RtkFilter, TailLines, Timeout,
+    CHANGED_FILES, FailureOutput, HookEntry, OnFailure, OnSuccess, RtkFilter, TailLines, Timeout,
 };
 use crate::output::{self, PREVIEW_BYTES};
 use crate::rtk;
@@ -14,9 +14,16 @@ use std::time::{Duration, Instant};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
-// The running check's process group, read by the signal thread. Zero means none.
+// The running checks' process groups, read by the signal thread.
 #[cfg(unix)]
-static ACTIVE_GROUP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+static ACTIVE_GROUPS: std::sync::Mutex<Vec<i32>> = std::sync::Mutex::new(Vec::new());
+
+#[cfg(unix)]
+fn active_groups() -> std::sync::MutexGuard<'static, Vec<i32>> {
+    ACTIVE_GROUPS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 pub(crate) struct Report {
     failed: bool,
@@ -56,6 +63,15 @@ enum Preview {
 }
 
 impl Report {
+    /// Records a result, keeping only what the report shows.
+    fn add(&mut self, entry: Entry, on_success: OnSuccess) {
+        let failed = entry.failed();
+        self.failed |= failed;
+        if failed || on_success == OnSuccess::Output {
+            self.entries.push(entry);
+        }
+    }
+
     pub(crate) fn failed(&self) -> bool {
         self.failed
     }
@@ -118,6 +134,14 @@ impl Report {
 }
 
 impl Entry {
+    fn failed(&self) -> bool {
+        self.timed_out.is_some()
+            || self
+                .outcome
+                .as_ref()
+                .map_or(true, |output| !output.status.success())
+    }
+
     fn append_preview(&self, project: &Path, message: &mut String, output: &Output) -> bool {
         if output.stdout.is_empty() && output.stderr.is_empty() {
             return false;
@@ -299,9 +323,10 @@ fn utf8_prefix(text: &str, limit: usize) -> &str {
     &text[..end]
 }
 
-/// Runs entries in order with one report. A launch error counts as a failure, and so does a
-/// command left without time because earlier ones used what the hook's commands share.
-/// Setting `stop` kills the running command and starts no more, leaving a partial report.
+/// Runs entries in order with one report. A `parallel` entry starts its commands together.
+/// A launch error counts as a failure, and so does a command left without time because earlier
+/// ones used what the hook's commands share. Setting `stop` kills the running commands and
+/// starts no more, leaving a partial report.
 pub(crate) fn run(
     directory: &Path,
     entries: Vec<HookEntry>,
@@ -391,49 +416,90 @@ fn run_entry(
     report: &mut Report,
     number: &mut usize,
 ) {
-    for command in entry.commands {
+    if limits.stop.load(Ordering::Relaxed) {
+        return;
+    }
+    let first = *number + 1;
+    if entry.parallel {
+        // Every command has started before one can fail, so `on_failure` has nothing to hold back.
+        let results: Vec<_> = std::thread::scope(|scope| {
+            let running: Vec<_> = (first..)
+                .zip(&entry.commands)
+                .map(|(number, command)| {
+                    let entry = &entry;
+                    scope.spawn(move || {
+                        run_command(directory, entry, number, command, reader, limits)
+                    })
+                })
+                .collect();
+            running
+                .into_iter()
+                .map(|command| command.join().expect("running a command does not panic"))
+                .collect()
+        });
+        *number += results.len();
+        for result in results {
+            report.add(result, entry.on_success);
+        }
+        return;
+    }
+    for (index, command) in (first..).zip(&entry.commands) {
         if limits.stop.load(Ordering::Relaxed) {
             break;
         }
-        *number += 1;
-        let (program, arguments) = command
-            .split_first()
-            .expect("validated commands have an executable");
-        let nested = entry
-            .directory
-            .as_ref()
-            .map(|nested| directory.join(nested));
-        let directory = nested.as_deref().unwrap_or(directory);
-        let result = limits.next(entry.timeout).and_then(|limit| {
-            let (limit, text) = limit.unzip();
-            let (output, timed_out) =
-                execute(directory, program, arguments, limit, reader, limits.stop)?;
-            Ok((output, text.filter(|_| timed_out)))
-        });
-        let (outcome, timed_out) = match result {
-            Ok((output, timed_out)) => (Ok(output), timed_out),
-            Err(error) => (Err(error), None),
-        };
-        let failed = timed_out.is_some()
-            || outcome
-                .as_ref()
-                .map_or(true, |output| !output.status.success());
-        if failed || entry.on_success == OnSuccess::Output {
-            report.entries.push(Entry {
-                number: *number,
-                program: program.clone(),
-                directory: entry.directory.clone(),
-                outcome,
-                timed_out,
-                failure_output: entry.failure_output,
-                tail_lines: entry.tail_lines,
-                rtk_filter: entry.rtk_filter.clone(),
-            });
-        }
-        report.failed |= failed;
+        *number = index;
+        let result = run_command(directory, &entry, index, command, reader, limits);
+        let failed = result.failed();
+        report.add(result, entry.on_success);
         if failed && entry.on_failure == OnFailure::Stop {
             break;
         }
+    }
+}
+
+fn run_command(
+    directory: &Path,
+    entry: &HookEntry,
+    number: usize,
+    command: &[String],
+    reader: Reader,
+    limits: &Limits<'_>,
+) -> Entry {
+    let (program, arguments) = command
+        .split_first()
+        .expect("validated commands have an executable");
+    // Still unreplaced here means the changed files are unknown, so check everything.
+    let arguments: Vec<_> = arguments
+        .iter()
+        .map(|argument| match argument == CHANGED_FILES {
+            true => ".",
+            false => argument.as_str(),
+        })
+        .collect();
+    let nested = entry
+        .directory
+        .as_ref()
+        .map(|nested| directory.join(nested));
+    let directory = nested.as_deref().unwrap_or(directory);
+    let result = limits.next(entry.timeout).and_then(|limit| {
+        let (limit, text) = limit.unzip();
+        let (output, timed_out) =
+            execute(directory, program, &arguments, limit, reader, limits.stop)?;
+        Ok((output, text.filter(|_| timed_out)))
+    });
+    let (outcome, timed_out) = match result {
+        Ok((output, timed_out)) => (Ok(output), timed_out),
+        Err(error) => (Err(error), None),
+    };
+    Entry {
+        number,
+        program: program.clone(),
+        directory: entry.directory.clone(),
+        outcome,
+        timed_out,
+        failure_output: entry.failure_output,
+        tail_lines: entry.tail_lines,
+        rtk_filter: entry.rtk_filter.clone(),
     }
 }
 
@@ -442,7 +508,7 @@ fn run_entry(
 fn execute(
     directory: &Path,
     program: &str,
-    arguments: &[String],
+    arguments: &[&str],
     limit: Option<Duration>,
     reader: Reader,
     stop: &AtomicBool,
@@ -467,17 +533,22 @@ fn execute(
         command.process_group(0);
         stop_checks_on_signal();
     }
+    // Holding the list across the start means a signal cannot miss a command starting now.
+    #[cfg(unix)]
+    let mut groups = active_groups();
     let mut child = command.spawn()?;
     #[cfg(unix)]
-    ACTIVE_GROUP.store(
-        rustix::process::Pid::from_child(&child)
-            .as_raw_nonzero()
-            .get(),
-        Ordering::SeqCst,
-    );
+    let group = rustix::process::Pid::from_child(&child)
+        .as_raw_nonzero()
+        .get();
+    #[cfg(unix)]
+    {
+        groups.push(group);
+        drop(groups);
+    }
     let waited = wait_until(&mut child, limit.map(|limit| Instant::now() + limit), stop);
     #[cfg(unix)]
-    ACTIVE_GROUP.store(0, Ordering::SeqCst);
+    active_groups().retain(|&active| active != group);
     let (status, timed_out) = waited?;
     let read = |file: &mut std::fs::File| -> io::Result<Vec<u8>> {
         let mut bytes = Vec::new();
@@ -543,7 +614,7 @@ fn kill_group(group: i32) {
     }
 }
 
-/// When a harness stops Latch, stop the running check's group before Latch exits.
+/// When a harness stops Latch, stop every running check's group before Latch exits.
 #[cfg(unix)]
 fn stop_checks_on_signal() {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
@@ -555,7 +626,9 @@ fn stop_checks_on_signal() {
         };
         std::thread::spawn(move || {
             for signal in signals.forever() {
-                kill_group(ACTIVE_GROUP.load(Ordering::SeqCst));
+                // Held until exit, so no command starts after this.
+                let groups = active_groups();
+                groups.iter().copied().for_each(kill_group);
                 let _ = signal_hook::low_level::emulate_default_handler(signal);
             }
         });
@@ -578,7 +651,7 @@ mod tests {
         let (output, timed_out) = execute(
             directory.path(),
             "sh",
-            &["-c".into(), script.into()],
+            &["-c", script],
             Some(Duration::from_secs(1)),
             Reader::Hook,
             &AtomicBool::new(false),
@@ -628,7 +701,7 @@ mod tests {
         let (output, timed_out) = execute(
             directory.path(),
             "sh",
-            &["-c".into(), "echo out; echo err >&2; exit 3".into()],
+            &["-c", "echo out; echo err >&2; exit 3"],
             Some(Duration::from_secs(100)),
             Reader::Hook,
             &AtomicBool::new(false),

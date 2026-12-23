@@ -34,6 +34,14 @@ pub(crate) fn record(project: &Path, hook: HookName, outcome: Outcome) {
     );
 }
 
+/// Returns true once per project, and never when that cannot be remembered.
+pub(crate) fn claim_setup_notice(project: &Path) -> bool {
+    directory(project).is_ok_and(|directory| {
+        fs::create_dir_all(&directory).is_ok()
+            && fs::File::create_new(directory.join("setup-notice")).is_ok()
+    })
+}
+
 pub(crate) fn snapshot(project: &Path) -> Value {
     let cache = directory(project);
     let read = |name: &str| read(cache.as_deref().ok()?, name);

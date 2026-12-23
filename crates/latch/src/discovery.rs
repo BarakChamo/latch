@@ -52,6 +52,8 @@ impl fmt::Display for DiscoveryError {
     }
 }
 
+impl std::error::Error for DiscoveryError {}
+
 /// Reads local manifests and returns opted-in commands in JavaScript, then Python order.
 pub(crate) fn commands(
     directory: &Path,
@@ -82,7 +84,10 @@ pub(crate) fn commands(
     Ok(commands)
 }
 
-fn manifest(directory: &Path, file: &'static str) -> Result<Option<Vec<u8>>, DiscoveryError> {
+pub(crate) fn manifest(
+    directory: &Path,
+    file: &'static str,
+) -> Result<Option<Vec<u8>>, DiscoveryError> {
     match fs::read(directory.join(file)) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -92,7 +97,7 @@ fn manifest(directory: &Path, file: &'static str) -> Result<Option<Vec<u8>>, Dis
 
 /// Picks the manager declared or locked in the package, else in the nearest folder around it
 /// within the Git worktree, because workspaces keep both at their root.
-fn package_manager(
+pub(crate) fn package_manager(
     directory: &Path,
     declared: Option<&str>,
 ) -> Result<&'static str, DiscoveryError> {

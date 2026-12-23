@@ -6,6 +6,7 @@ import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeF
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { pluginManifests } from "./plugin-manifests.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const targets = {
@@ -15,21 +16,6 @@ const targets = {
   "x86_64-unknown-linux-gnu": ["linux", "x64"],
   "x86_64-pc-windows-msvc": ["win32", "x64"],
 };
-const pluginManifests = [
-  "package.json",
-  "plugins/package.json",
-  "plugin.json",
-  "kimi.plugin.json",
-  "plugins/codex/.codex-plugin/plugin.json",
-  "plugins/claude-code/.claude-plugin/plugin.json",
-  "plugins/copilot/plugin.json",
-  "plugins/cursor/.cursor-plugin/plugin.json",
-  "plugins/opencode/package.json",
-  "plugins/pi/package.json",
-  "plugins/kimi/kimi.plugin.json",
-  "plugins/gemini/gemini-extension.json",
-  "plugins/antigravity/plugin.json",
-];
 // The docs site serves copies of the hook templates that `latch install cloud` embeds.
 const cloudDownloads = {
   claude: "claude/settings.json",

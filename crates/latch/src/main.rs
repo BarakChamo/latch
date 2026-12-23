@@ -3,6 +3,7 @@
 mod config;
 mod discovery;
 mod hooks;
+mod init;
 mod install;
 mod mcp;
 mod output;
@@ -175,20 +176,43 @@ fn report_install(result: io::Result<()>) -> ExitCode {
 }
 
 fn initialize_config() -> ExitCode {
-    match config::initialize(Path::new(".")) {
-        Ok(()) => {
-            println!("Created latch.json.");
-            ExitCode::SUCCESS
-        }
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+    let directory = Path::new(".");
+    if let Err(error) = init::initialize(directory) {
+        if error.kind() == io::ErrorKind::AlreadyExists {
             eprintln!("latch: latch.json already exists");
-            ExitCode::FAILURE
-        }
-        Err(error) => {
+        } else {
             eprintln!("latch: could not create latch.json: {error}");
-            ExitCode::FAILURE
         }
+        return ExitCode::FAILURE;
     }
+    // Reads the file back, so the list also includes checks from package scripts.
+    let checks: Vec<_> = [HookName::AfterEdit, HookName::TurnEnd]
+        .into_iter()
+        .flat_map(|name| {
+            let entries = config::load(directory, name).ok().flatten();
+            entries
+                .map(HookEntries::into_vec)
+                .unwrap_or_default()
+                .into_iter()
+                .flat_map(|entry| entry.commands)
+                .map(move |command| (name, command.join(" ")))
+        })
+        .collect();
+    if checks.is_empty() {
+        println!(
+            "Created latch.json. Found no checks to suggest, so nothing runs yet. Add your own: https://barakchamo.github.io/latch/docs/configuration/#examples"
+        );
+        return ExitCode::SUCCESS;
+    }
+    println!("Created latch.json. These checks will run:");
+    for (name, command) in &checks {
+        println!("  {}: {command}", name.name());
+    }
+    println!("Edit latch.json to change them.");
+    if checks.iter().any(|(name, _)| *name == HookName::TurnEnd) {
+        println!("Try them now with: latch run turn_end");
+    }
+    ExitCode::SUCCESS
 }
 
 fn prune_output() -> ExitCode {
@@ -296,6 +320,7 @@ fn explain_entry(selected: HookName, entry: HookEntry) -> Map<String, Value> {
         ("tail_lines".into(), json!(entry.tail_lines)),
         ("rtk_filter".into(), json!(entry.rtk_filter)),
         ("timeout".into(), json!(entry.timeout.unwrap_or_default())),
+        ("parallel".into(), json!(entry.parallel)),
         ("commands".into(), json!(entry.commands)),
         ("paths".into(), json!(entry.filters.paths)),
         ("extensions".into(), json!(entry.filters.extensions)),

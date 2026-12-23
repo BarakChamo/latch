@@ -20,7 +20,8 @@
     "plugins/pi"
   ],
   "scripts": {
-    "check": "cargo fmt --all -- --check && cargo clippy --locked --workspace --all-targets -- -D warnings && cargo test --locked --workspace && npm run test:schema",
+    "check": "cargo fmt --all -- --check && cargo clippy --locked --workspace --all-targets -- -D warnings && cargo test --locked --workspace && npm run test:schema && npm run test:version",
+    "bump": "node distribution/bump-version.mjs",
     "fmt": "cargo fmt --all",
     "package:release": "node distribution/package-release.mjs",
     "package:npm-cli": "node distribution/package-npm-cli.mjs",
@@ -28,6 +29,7 @@
     "test:release": "node distribution/smoke-release.mjs",
     "test:live": "node distribution/smoke-harnesses.mjs",
     "test:schema": "node --test distribution/check-schema.mjs",
+    "test:version": "node --test distribution/check-version.mjs",
     "test:extensions": "node distribution/smoke-extensions.mjs",
     "build:rust": "cargo build --locked --workspace"
   },

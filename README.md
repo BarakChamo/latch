@@ -208,7 +208,7 @@ turn-end failures reach Claude on your next prompt. Opt in to
 [`continue_once`](#give-the-agent-a-chance-to-act-on-a-failure) to let Claude
 respond automatically. [Claude Code cloud setup](https://barakchamo.github.io/latch/docs/cloud/#claude-code)
 
-Create the file by hand or use `latch config init` with the
+Create the file by hand or run `npx latch-hooks config init`, or `latch config init` with the
 [standalone CLI](#install-the-standalone-cli). Explicit commands and discovered
 scripts can be used together.
 

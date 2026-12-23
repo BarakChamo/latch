@@ -168,10 +168,11 @@ Run this from the project directory with [Latch v0.1.2 or later](#install-the-cl
 latch config init
 ```
 
-The starter keeps package script discovery enabled and links to the hosted
-schema for editor completion. If `latch.json` already exists, the command
-leaves it in place. For
-offline validation, copy [`latch.schema.json`](../latch.schema.json) next to the
+Without the CLI, use `npx latch-hooks config init`. Since v0.4.0, the command
+writes checks for the linters and tests the project already uses and prints
+them. If `latch.json` already exists, the command leaves it in place.
+[What it looks for](https://barakchamo.github.io/latch/docs/configuration/#create-a-config).
+For offline validation, copy [`latch.schema.json`](../latch.schema.json) next to the
 config and set `"$schema": "./latch.schema.json"`.
 
 ```json
@@ -192,6 +193,8 @@ config and set `"$schema": "./latch.schema.json"`.
 - Global `defaults` apply unless an object overrides them. Discovered scripts run after explicit objects, with JavaScript before Python, and inherit the global defaults.
 - By default, `when` is `workspace_changed`, `on_success` is `silent`, and `on_failure` is `collect`. Use `always` to run unfiltered checks without changes, `output` to show passing output, or `stop` to stop the current command list on its first failure.
 - `timeout` limits each command to a number of seconds. Hooks and plugin tools default to 100. `latch run` has no default, so slow suites can finish in CI. The commands of one hook also share 100 seconds, because harnesses stop the whole hook after 120. The report names any command that did not run. To allow more, raise the harness hook limit and set `timeout` to the total you need, since the longest `timeout` in the hook becomes the shared limit. At the deadline Latch stops the command, including processes it started on macOS and Linux, and reports it as failed. Latch also stops the running command when the harness stops Latch.
+- `parallel: true` starts one hook's commands together (since v0.4.0). Reports keep the configured order, and `on_failure` does not apply.
+- The argument `{changed_files}` becomes the changed files that match the hook, such as `["npx", "eslint", "{changed_files}"]` (since v0.4.0). When the changes are unknown, as in `latch run`, it becomes `.`. [Details](https://barakchamo.github.io/latch/docs/configuration/#check-only-the-changed-files)
 - Set an event to `[]` to disable it, including discovery. Set `"hooks": {}` to disable both events.
 - Top-level `"agent_hint": true` tells the agent once per session which commands Latch runs and when, that silence means none failed, and whether to leave them to Latch. The hint is built from the resolved config and arrives with the first prompt on harnesses that deliver prompt context, all shipped integrations except Cursor and Grok Build. It is off by default.
 - Top-level `"nested": ["packages/*"]` lets directories that match those project-relative globs add checks from their own `latch.json`. See [Nested configs](#nested-configs). It is off by default.
@@ -251,7 +254,7 @@ to confirm your install.
 | `latch run turn_end` | Run turn-end checks immediately. |
 | `latch explain after_edit` or `latch explain turn_end` | Show the commands, settings, and filters Latch resolved. |
 | `latch output <log-or-id> [--grep <text>]` | Replay or search a saved failure from its project or a folder inside it. |
-| `latch config init` | Create a starter `latch.json` in the current directory. |
+| `latch config init` | Create a `latch.json` in the current directory with checks for the linters and tests the project already uses. |
 | `latch --help` | List the available commands. |
 
 Manual runs bypass the Git change gate and file filters. Successful runs exit `0`, check or configuration failures exit `1`, and invalid CLI arguments exit `2`.

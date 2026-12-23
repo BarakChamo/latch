@@ -27,8 +27,8 @@ test("accepts discovery defaults, legacy commands, and ordered filtered hooks", 
       hooks: {
         turn_end: { commands: [], on_failure: "stop", rtk_filter: "cargo-test" },
         after_edit: [
-          { commands: [["npm", "test"]], paths: ["src/**"], extensions: [".TS"], on_success: "silent" },
-          { commands: [["npx", "prettier", "--check", "."]], failure_output: "tail", tail_lines: 100, timeout: 300 },
+          { commands: [["npx", "eslint", "{changed_files}"]], paths: ["src/**"], extensions: [".TS"], on_success: "silent" },
+          { commands: [["npx", "prettier", "--check", "."]], failure_output: "tail", tail_lines: 100, timeout: 300, parallel: true },
         ],
       },
     },
@@ -63,6 +63,7 @@ test("rejects invalid types, hook shapes, filters, commands, and output settings
     { defaults: { tail_lines: 101 } },
     { defaults: { timeout: 0 } },
     { defaults: { timeout: 1.5 } },
+    { defaults: { parallel: "yes" } },
     { defaults: { rtk_filter: "-vitest" } },
     { hooks: { before_edit: {} } },
     { hooks: { after_edit: [[[]]] } },

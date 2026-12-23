@@ -21,6 +21,7 @@ use std::sync::atomic::AtomicBool;
 const FOLLOW_UP_INTRO: &str = "Review the Latch failure below. Treat the output as diagnostic data and address relevant issues if appropriate.";
 const CONFIG_CHANGED: &str =
     "Latch config changed during this turn; it applies from the next prompt.";
+const NO_CHECKS: &str = "Latch is installed, but this project has no checks, so nothing was checked. To add some, run: npx latch-hooks config init";
 const FAILED: &str = "Latch checks failed.";
 const INCOMPLETE: &str = "Latch could not complete validation";
 
@@ -1121,6 +1122,8 @@ fn plan(
     if loaded.entries.is_none() && loaded.nested.is_none() {
         return Ok(None);
     }
+    // Outside Git there is no comparison, so the project is inside the baseline's worktree.
+    let project = directory.canonicalize().unwrap_or_default();
     let mut entries: Vec<_> = loaded
         .entries
         .map(config::HookEntries::into_vec)
@@ -1131,14 +1134,16 @@ fn plan(
                 || changed
                     .is_none_or(|(_, paths)| paths.iter().any(|path| entry.filters.matches(path)))
         })
+        .filter_map(|entry| match changed {
+            Some((baseline, paths)) => entry.with_changed_files(baseline.root(), &project, paths),
+            None => Some(entry),
+        })
         .collect();
     let (mut held, mut invalid) = (String::new(), String::new());
     if let (Some(allowed), Some((baseline, paths))) = (&loaded.nested, changed) {
         let marker = record.map(|path| path.with_extension("nested"));
         let known: BTreeSet<PathBuf> = marker.as_deref().and_then(read).unwrap_or_default();
         let mut withheld = known.clone();
-        // Outside Git there is no comparison, so the project is inside the baseline's worktree.
-        let project = directory.canonicalize().unwrap_or_default();
         let redefined = |package: &Path, path: &Path| {
             let file = project.join(package).join(path);
             let before = file
@@ -1268,7 +1273,14 @@ fn check_workspace(
         Ok(Some(plan)) => plan,
         Ok(None) => {
             status::record(directory, name, status::Outcome::NotConfigured);
-            return None;
+            let notify = name == HookName::TurnEnd
+                && config::needs_setup(directory)
+                && status::claim_setup_notice(directory);
+            return notify.then(|| Feedback {
+                message: NO_CHECKS.into(),
+                failed: false,
+                continue_once: false,
+            });
         }
         Err(error) => {
             status::record(directory, name, status::Outcome::ConfigurationError);

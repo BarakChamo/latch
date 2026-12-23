@@ -21,15 +21,28 @@ finds the checks you want.
 
 ## Create a config
 
-Create `latch.json` in the directory where checks should run, or generate a
-starter there with the [standalone CLI](/docs/cli#install-the-cli).
+Run this in the directory where checks should run. It needs Node.js but no
+install. With the [standalone CLI](/docs/cli#install-the-cli), use
+`latch config init`.
 
 ```sh
-latch config init
+npx latch-hooks config init
 ```
 
-The starter keeps package script discovery enabled. If `latch.json` already
-exists, the command leaves it in place.
+Since v0.4.0, the command writes checks for the tools your project already
+uses, and prints them. It does not run or install anything.
+
+| Found in the project | After an edit, on the changed files | At turn end |
+| --- | --- | --- |
+| `package.json` | ESLint or Biome, when it is a dependency | The `lint`, `typecheck` or `type-check`, and `test` scripts, with your package manager |
+| `pyproject.toml`, `ruff.toml`, or `pytest.ini` | Ruff, when configured | pytest, when configured |
+| `Cargo.toml` | None | `cargo fmt --check` and `cargo test` |
+| `go.mod` | None | `go vet` and `go test` |
+
+It leaves out scripts that watch or fix files, and any event that already has a
+[package script for Latch](/docs/project-scripts). Remove what you do not
+want, and move slow tests to CI if they take more than 100 seconds. If
+`latch.json` already exists, the command leaves it in place.
 
 ## Editor completion and validation
 
@@ -112,7 +125,7 @@ its first failure.
   turn_end_feedback: { type: '"report" | "continue_once"', description: 'Since v0.1.3. Automatically give compatible agents one follow-up on failure, with no new user message. The next stop rechecks once and reports. Defaults to report.' },
   agent_hint: { type: 'boolean', default: 'false', description: 'Since v0.2.0. Tell the agent once per session which checks Latch runs and when, so it does not run them itself. Sent with the first prompt on harnesses that deliver prompt context.' },
   nested: { type: 'string[]', description: 'Since v0.2.0. Project-relative folder globs, such as packages/*, whose own latch.json adds checks when a file inside changes. Read from the root file only.' },
-  defaults: { type: 'object', description: 'Default values for when, on_success, on_failure, failure_output, tail_lines, rtk_filter, and timeout.' },
+  defaults: { type: 'object', description: 'Default values for when, on_success, on_failure, failure_output, tail_lines, rtk_filter, timeout, and parallel.' },
   hooks: { type: 'object', description: 'Accepts after_edit and turn_end. Each event takes a hook object or an array of hook objects.' },
   commands: { type: 'string | string[][]', description: 'Legacy shorthand for turn-end commands. Use it as an alternative to hooks.' },
 }} />
@@ -120,7 +133,7 @@ its first failure.
 ## Hook fields
 
 <TypeTable type={{
-  commands: { type: 'string | string[][]', required: true, description: 'One command as a string, or a list of commands as nested argument arrays.' },
+  commands: { type: 'string | string[][]', required: true, description: 'One command as a string, or a list of commands as nested argument arrays. Since v0.4.0, the argument {changed_files} becomes the matching changed files.' },
   when: { type: '"workspace_changed" | "always"', default: 'workspace_changed', description: 'The default compares against a Git baseline and runs when a comparison is unavailable. Always skips the change gate unless a file filter is set.' },
   on_success: { type: '"silent" | "output"', default: 'silent', description: 'Output includes stdout and stderr from successful commands.' },
   on_failure: { type: '"collect" | "stop"', default: 'collect', description: 'Collect finishes the command list and reports every failure. Stop ends the current list after its first failure. Later matching hook objects still run.' },
@@ -128,6 +141,7 @@ its first failure.
   tail_lines: { type: 'integer', default: '20', description: 'The maximum number of lines to show per stream in tail mode. Valid values range from 1 to 100.' },
   rtk_filter: { type: 'string', default: 'log', description: 'The RTK stdin filter to use in rtk mode, such as vitest, cargo-test, or tsc.' },
   timeout: { type: 'integer', default: '100', description: 'Seconds each command may run. At the deadline Latch stops the command and the processes it started, and reports a failure. latch run has no default limit. Commands in one hook share 100 seconds, or the longest configured timeout if that is higher. Harnesses stop a hook after 120 seconds, so raise that limit too. Valid values range from 1 to 86400.' },
+  parallel: { type: 'boolean', default: 'false', description: 'Since v0.4.0. Start the commands of this hook together instead of in order. The report keeps the configured order. on_failure does not apply, because every command has already started.' },
   paths: { type: 'string[]', description: 'Case-sensitive globs relative to the Git worktree. Use / as the separator and ** to match across directories.' },
   extensions: { type: 'string[]', description: 'Case-insensitive final filename suffixes, with an optional leading dot.' },
 }} />
@@ -163,6 +177,54 @@ Set an event to `[]` to disable it, including discovery. Set `hooks` to
 
 Use `latch explain after_edit` or `latch explain turn_end` to see which
 commands and settings Latch resolved.
+
+## Check only the changed files
+
+With Latch v0.4.0 or later, put `{changed_files}` where a command takes its
+files. Per-file tools such as linters then skip the rest of the project.
+
+```json title="latch.json"
+{
+  "hooks": {
+    "after_edit": {
+      "extensions": ["js", "ts", "tsx"],
+      "commands": [["npx", "eslint", "{changed_files}"]]
+    }
+  }
+}
+```
+
+| Situation | What the command receives |
+| --- | --- |
+| Files changed | Each matching file as its own argument, relative to the folder the command runs in. Deleted files and files outside that folder are left out. |
+| No matching file is left | The command is skipped. |
+| Changes are unknown | `.`, the whole folder. This covers `latch run`, the `run_turn_end` tool, projects outside Git, and lists over 24 KiB. |
+
+Use it with tools that accept both files and a folder, such as ESLint, Biome,
+Prettier, and Ruff. Keep type checkers and tests on the whole project, because
+a change in one file can break another. `{changed_files}` must be a whole
+argument, and a hook object that uses it runs only when a file changed, even
+with `"when": "always"`.
+
+## Run checks in parallel
+
+With Latch v0.4.0 or later, independent checks can run together, so a turn
+waits for the slowest one instead of the sum.
+
+```json title="latch.json"
+{
+  "hooks": {
+    "turn_end": {
+      "parallel": true,
+      "commands": [["npm", "run", "lint"], ["npm", "run", "typecheck"], ["npm", "test"]]
+    }
+  }
+}
+```
+
+Use it for commands that do not write the same files. Two Cargo commands, for
+example, wait on the same build lock and gain nothing. Hook objects still run
+one after another, so put checks that must finish first in an earlier object.
 
 ## Nested configs
 
