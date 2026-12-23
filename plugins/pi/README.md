@@ -6,6 +6,8 @@ Use Pi 1.5.2 or later.
 pi install git:github.com/BarakChamo/latch
 ```
 
+Or install from npm with `pi install npm:@barakchamo/latch-agent-plugins`.
+
 Start a new session. The plugin verifies and caches the Latch binary on first
 use. Run `pi list` to see the package. Add `--local` to install it in a project
 and share the resulting `.pi/settings.json`. Pi loads project packages after
