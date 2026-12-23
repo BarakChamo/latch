@@ -4,9 +4,10 @@ Install from GitHub through your agent’s plugin manager. The plugin
 downloads and verifies the Latch CLI on first use. For offline setup,
 the macOS and Linux archives include the CLI and plugins.
 [Installation instructions](../README.md#install-a-plugin)
-The CLI owns project configuration,
-command execution, and workspace snapshots. Each plugin wires its harness
-events and translates validation results into the host's hook protocol.
+
+The CLI handles project configuration, runs the commands, and takes the
+workspace snapshots. Each plugin connects its harness's events to the CLI and
+returns results in the format that harness's hooks expect.
 
 The guides below cover the source plugins and their hook mappings.
 

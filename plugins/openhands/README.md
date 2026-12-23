@@ -7,7 +7,7 @@ In Agent Canvas, open **Customize → Plugins → Add plugin** and install
 
 ## OpenHands CLI
 
-From the Git project you want to check, run the [OpenHands CLI install command](../../README.md#openhands). If you already have Latch on your path, run `latch install openhands`.
+From the Git project you want to check, [install the standalone Latch CLI](https://barakchamo.github.io/latch/docs/cli/#install-the-cli) and run `latch install openhands`.
 
 This adds workspace hooks to `.openhands/hooks.json` and registers Latch in
 the OpenHands user MCP configuration. It preserves other hook and server
@@ -18,8 +18,8 @@ committing the configuration.
 
 Latch runs `after_edit` after changes from the native file editor and
 `turn_end` on changed turns. Reports appear on the next user prompt in the
-same conversation. Failed checks leave the turn finished. The MCP server
-exposes `setup_checks`, `run_turn_end`, and `search_output`, each with an
+same conversation. A failed check does not reopen the turn. The MCP server
+exposes `latch_status`, `setup_checks`, `run_turn_end`, and `search_output`, each with an
 absolute project directory.
 
 Start a new conversation in the project after installation. To uninstall,

@@ -33,7 +33,8 @@ your project’s `latch.json`. The same file works with other supported agents.
 
 Latch compares Git-visible files before and after the turn, so a Q&A turn
 skips lint even in an already-dirty worktree. Passing checks stay quiet.
-Failure reports send focused diagnostics with a path to the full log. Hooks run automatically without a skill or prompt instructions.
+Failure reports include the useful diagnostics and a path to the full log.
+Hooks run automatically without a skill or prompt instructions.
 Claude sees turn-end failures on your next prompt by default, or can respond
 automatically with `continue_once`. [Output modes](/docs/configuration#failure-output-modes) · [Turn-end feedback](/docs/hooks#act-on-a-turn-end-failure) · [Claude Code cloud setup](/docs/cloud#claude-code)
 
@@ -47,13 +48,16 @@ tests or build that need the complete set of changes.
 
 | Event | Use it for |
 | --- | --- |
-| `after_edit` | Fast checks after a supported native file edit, such as lint or formatting. |
+| `after_edit` | Fast checks after a file edit, such as lint or formatting. On some agents, a shell command that changes files counts too. |
 | `turn_end` | Checks that should run once after a changed turn, including turns with shell edits. |
 
-- **Run only what’s relevant.** Git comparison skips unchanged turns and no-op edits by default. Filter by path or extension to narrow it further. [Hook lifecycle](/docs/hooks)
-- **Keep feedback focused.** Passing checks are quiet by default. Latch can shorten long failures and link to the original log. [Output modes](/docs/configuration#failure-output-modes)
-- **Work in projects that already have failures.** Reports can show only what is new since the last run, turn, session, or a saved baseline. [Report only new failures](/docs/configuration#report-only-new-failures)
-- **Use your existing commands.** Set them in `latch.json` for any language, or skip the file when Latch discovers the scripts you want. [Set up checks](/docs/quickstart#run-your-first-check)
+By default, Latch uses Git to skip unchanged turns and no-op edits. You can narrow checks further by path or extension. [Hook lifecycle](/docs/hooks)
+
+Passing checks are quiet by default. Latch can shorten long failures and link to the original log. [Output modes](/docs/configuration#failure-output-modes)
+
+If your project already has failures, reports can show only what is new since the last run, turn, session, or a saved baseline. [Report only new failures](/docs/configuration#report-only-new-failures)
+
+Set your existing commands in `latch.json` for any language, or skip the file when Latch discovers the scripts you want. [Set up checks](/docs/quickstart#run-your-first-check)
 
 ## Examples
 
@@ -70,11 +74,11 @@ and trigger a failure.
 
 ## Compatibility
 
-The default delivery of failures depends on the agent and event. For a supported agent, opt in to `"turn_end_feedback": "continue_once"` to give it one chance to respond to a failed turn-end check automatically, without another message from you. When the agent stops again, Latch rechecks once and reports the result, except in OpenCode and Pi. [Local feedback compatibility matrix](/docs/hooks#where-reports-appear) · [Opt-in turn-end feedback](/docs/hooks#act-on-a-turn-end-failure) · [Cloud sessions](/docs/cloud)
+How and when a failure is delivered depends on the agent and event. For a supported agent, opt in to `"turn_end_feedback": "continue_once"` to give it one chance to respond to a failed turn-end check automatically, without another message from you. When the agent stops again, Latch rechecks once and reports the result, except in OpenCode and Pi. [Local feedback compatibility matrix](/docs/hooks#where-reports-appear) · [Opt-in turn-end feedback](/docs/hooks#act-on-a-turn-end-failure) · [Cloud sessions](/docs/cloud)
 
 ## Go deeper
 
-- **Run from a terminal or CI.** Install the CLI, inspect resolved checks, or replay a saved failure. [CLI reference](/docs/cli)
-- **Use Latch from chat.** Ask your agent to set up Latch, run checks, or search saved output. [Plugin tools](/docs/plugins)
-- **Set up a hosted session.** See which hook setups are available and what has been verified. [Cloud sessions](/docs/cloud)
-- **Diagnose a quiet hook.** Check discovery, hook trust, and where the report lands. [Troubleshooting](/docs/troubleshooting)
+- [CLI reference](/docs/cli): install the CLI, inspect resolved checks, or replay a saved failure from a terminal or CI.
+- [Plugin tools](/docs/plugins): ask your agent to set up Latch, run checks, or search saved output.
+- [Cloud sessions](/docs/cloud): see which hosted hook setups are available and what has been verified.
+- [Troubleshooting](/docs/troubleshooting): if a hook is quiet, check discovery, hook trust, and where the report lands.

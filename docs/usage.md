@@ -28,13 +28,12 @@ Use the [README install commands](../README.md#install-a-plugin) for local
 harnesses. The plugin fetches and verifies the matching Latch binary when it
 first runs. If your agent cannot access GitHub, see [offline setup](https://barakchamo.github.io/latch/docs/plugins/#offline-setup).
 
-For OpenHands CLI, the README installer command registers workspace hooks
-and tools from inside your Git project. If you already installed the
-standalone CLI, run `latch install openhands` in the project.
+For OpenHands CLI, [install the standalone CLI](#install-the-cli), then run
+`latch install openhands` in your Git project to register the hooks and tools.
 
 ## Hooks and feedback
 
-The plugin translates its agent’s native lifecycle events into Latch events. Latch uses the same project commands and settings regardless of which plugin calls it.
+Each plugin turns its agent’s own hook events into Latch events, so the same project commands and settings apply whichever plugin you use.
 
 Top-level `turn_end_feedback` controls what happens when a turn-end check
 fails. The default `"report"` lets the turn end normally. Set
@@ -63,12 +62,15 @@ prompt” means the next message in the same session and project.
 | Codex | Same-turn context after `apply_patch`. | App-server warning. The tested `codex exec --json` output omits that warning. Failed checks reach the next prompt. |
 | Claude Code | Same-turn context after `Edit`, `Write`, `MultiEdit`, or `NotebookEdit`. | Informational hook event. Failed checks reach the next prompt. |
 | GitHub Copilot CLI | Same-turn context after `create`, `edit`, `str_replace_editor`, or `apply_patch`. | Hook warning. Failed checks reach the next prompt through `userPromptTransformed`. |
+| Cursor CLI | Same-turn context after a native file edit. | Hook stderr. With workspace hooks, `continue_once` sends the report as one follow-up. |
 | OpenCode v1 | Same-turn context after `edit`, `write`, or `apply_patch`. | TUI toast or headless stderr. Failed checks also reach the next prompt. |
 | OpenCode v2 | Same-turn context after `edit`, `write`, or `patch`. | Server stderr. Failed checks also reach the next prompt. |
 | Pi | Same-turn context after `edit` or `write`. | Session history, visible to the next model request. |
 | OpenHands CLI and SDK | Next prompt after writes from `file_editor`. | Next prompt. |
 | Kimi Code CLI | Use `turn_end` for automatic checks. | Next prompt. |
 | Grok Build 1.0.92 | Same-turn context after a native `search_replace` edit. | Hook stderr. The tested session delivered no turn-end report to the model. |
+| Gemini CLI | Same-turn context after `write_file` or `replace`. | Next prompt. |
+| Antigravity CLI, App, and IDE | Same turn, at the next model request after a file edit. | Next prompt. |
 
 By default, a failed check lets the turn finish. For Codex, Claude Code, and
 Copilot, the warning at turn end is for the user or event stream. The model
@@ -100,6 +102,8 @@ skip this recheck. The default `report` mode lets the turn finish as usual.
 | Claude Code | Native Stop hook context keeps the current turn open without a separate user prompt. Claude makes another model request to act on the report. |
 | OpenCode v2 and Pi | The extension adds its report to session context and resumes the current execution. |
 | Codex and Copilot CLI | The host creates a continuation prompt from the stop-hook response. |
+| Cursor CLI with workspace hooks | With Latch v0.1.9 or later, interactive sessions receive the report as one automatic follow-up. |
+| Gemini CLI and Antigravity | The harness's continuation hook passes the failure to the agent, which continues once. |
 | Grok Build | With Latch v0.1.4 or later, the Stop hook supplies the failure and Grok continues once in the same turn. |
 | Kimi Code CLI | In 2.7.2, the interactive CLI and persistent ACP sessions delivered the failure and continued once. `kimi -p` finished without continuing. Use `report` for next-prompt feedback in that mode. |
 | OpenHands CLI and local Agent Canvas | The Stop hook denies completion once and supplies the failure as feedback. |
@@ -253,18 +257,21 @@ to confirm your install.
 | Command | What it does |
 | --- | --- |
 | `latch run after_edit` | Run edit checks immediately. |
-| `latch run turn_end` | Run turn-end checks immediately. |
+| `latch run turn_end` | Run turn-end checks immediately. Add `--time` to see how long each took (since v0.6.0). |
+| `latch status` | Show the resolved checks and recent hook activity without running anything. |
 | `latch explain after_edit` or `latch explain turn_end` | Show the commands, settings, and filters Latch resolved. |
 | `latch output <log-or-id> [--grep <text>]` | Replay or search a saved failure from its project or a folder inside it. |
+| `latch output --prune` | Remove expired saved output across projects. |
 | `latch baseline` | Run every check once and save its failures as known, for the `failures` setting (since v0.5.0). |
 | `latch config init` | Create a `latch.json` in the current directory with checks for the linters and tests the project already uses. |
+| `latch install <harness>` or `latch install cloud <harness>` | Add [workspace hooks](https://barakchamo.github.io/latch/docs/plugins/) or [cloud hooks](#hosted-sessions). |
 | `latch --help` | List the available commands. |
 
 Manual runs bypass the Git change gate and file filters. Successful runs exit `0`, check or configuration failures exit `1`, and invalid CLI arguments exit `2`.
 
 Hooks and plugin tools can shorten failure output. Set `failure_output` to `compact` (default, diagnostic lines), `excerpt` (the start of each stream), `tail` (last lines of each stream), or `rtk` (uses an independently installed [RTK](https://github.com/rtk-ai/rtk)). If the report includes a `Saved log` path, open the file directly or use `latch output` from that project or a folder inside it.
 
-Where the plugin exposes Latch tools, ask your agent to call `setup_checks` to create `latch.json` (since v0.5.0), `run_turn_end` to run checks now, or `search_output` with the saved log path and a literal query to recover omitted lines.
+Where the plugin exposes Latch tools, ask your agent to call `latch_status` to see what ran, `setup_checks` to create `latch.json` (since v0.5.0), `run_turn_end` to run checks now, or `search_output` with the saved log path and a literal query to recover omitted lines.
 
 ## Troubleshooting
 

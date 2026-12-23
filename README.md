@@ -29,11 +29,10 @@ helps us read the change, linting and formatting on save catch problems early,
 and type checks show when an edit breaks code elsewhere. Latch gives coding
 agents that same feedback loop.
 
-- **Make checks automatic.** The harness’s hooks run your checks after a
-  supported edit or changed turn. The agent doesn’t have to remember which
-  checks to run or when.
-- **Keep agent context focused.** Passing checks stay quiet by default.
-  Latch surfaces failures with the diagnostics the agent needs to act.
+The harness’s hooks run your checks after a supported edit or changed turn, so
+the agent doesn’t have to remember which checks to run or when. Passing checks
+stay quiet by default. When one fails, Latch shows the agent the diagnostics it
+needs to act.
 
 ## Get started
 
@@ -54,26 +53,25 @@ Hooks work best with checks that finish quickly. Run a fast linter after an
 edit, or run tests for affected packages and cached checks at the end of a
 turn. Save full suites that take several minutes for CI.
 
-Latch uses Git to skip unchanged edits and turns by default, and path and
-file extension filters let you decide which checks run. Your project owns
-the commands and how they run, including which tests count as affected or
-how a tool like Turborepo caches the work.
+By default, Latch uses Git to skip unchanged edits and turns. Path and file
+extension filters let you decide which checks run. The commands stay yours,
+including which tests count as affected and how a tool like Turborepo caches
+the work.
 
 ## How it works
 
-Use Latch to catch a lint error right after an edit or see a failing test at the end of a turn. Reuse commands you already run locally or in CI, and keep them in the project so teammates can use the same checks with different agents.
+Latch can catch a lint error right after an edit or a failing test at the end of a turn. It runs commands you already use locally or in CI. Keep them in the project so teammates can use the same checks with different agents.
 
-Plugins map their agents’ native hooks to two shared Latch events. Available events vary by agent, but your check commands stay in the project and work with any integration.
+Each plugin connects its agent’s own hooks to two shared Latch events. Which events you get depends on the agent, but the same commands work with any integration.
 
 | Event | When checks run |
 | --- | --- |
-| `after_edit` | After a supported file-edit tool changes the worktree. Use it for fast checks such as linting. |
+| `after_edit` | After a supported file edit changes the worktree. In Claude Code, Codex, Copilot CLI, OpenCode, Pi, and Antigravity, shell commands that change it count too. Use it for fast checks such as linting. |
 | `turn_end` | When the agent finishes a turn that changed the worktree. This catches shell edits and works well for tests. |
 
-- **Skip unchanged work.** Latch compares Git-visible files before and after the edit or turn. No-op edits and read-only turns skip checks by default, even in a dirty worktree.
-- **Keep passing checks quiet.** Success is silent by default, so failures are easier to spot in the agent session.
-- **Run checks that match the change.** Filter by path or file extension so a Markdown-only edit can run Markdown lint and skip TypeScript checks.
-- **Keep failure reports short.** Compact output surfaces useful lines such as errors and assertions. The agent can retrieve more detail from a saved log without rerunning the check.
+Latch compares Git-visible files before and after the edit or turn. By default, no-op edits and read-only turns skip checks, even in a dirty worktree. You can also filter by path or file extension, so a Markdown-only edit can run Markdown lint and skip TypeScript checks.
+
+Passing checks are silent by default, which makes failures easier to spot in the agent session. Compact failure reports keep useful lines such as errors and assertions. The agent can get more detail from a saved log without rerunning the check.
 
 ### Why Latch if agents already have hooks?
 
@@ -194,7 +192,7 @@ After installing either integration, open a new local session in your project.
 
 ## Run your first check
 
-**Latch runs project commands in any language.** You can skip `latch.json`
+Latch runs project commands in any language. You can skip `latch.json`
 if you define `hook:turnend` in `package.json` or `hook-turnend` as a
 console script in a packaged uv project. For any other command, add it to
 `latch.json`. [Package script names and discovery](docs/usage.md#package-script-discovery)
@@ -207,9 +205,10 @@ can also ask your agent to "set up Latch", which times each check and keeps the
 fast ones.
 [What it looks for](https://barakchamo.github.io/latch/docs/configuration/#create-a-config)
 
-To write the file yourself, start here. If your project already has an npm `lint` script, put this in `latch.json` in
-the directory where you run it. Swap in any command your project already uses,
-such as `make lint` or `uv run ruff check .`.
+To write the file yourself, start with this example. If your project already has
+an npm `lint` script, put it in `latch.json` in the directory where you run the
+script. Swap in any command your project already uses, such as `make lint` or
+`uv run ruff check .`.
 
 ```json
 {

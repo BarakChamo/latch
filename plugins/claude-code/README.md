@@ -1,11 +1,9 @@
 # Latch for Claude Code
 
-Use the [Claude Code installer](https://barakchamo.github.io/latch/docs/quickstart/#claude-code)
-to download the binary and register the marketplace. If the binary is
-already cached, the native marketplace commands also work.
+Install from the project’s GitHub marketplace:
 
 ```sh
-claude plugin marketplace add https://github.com/BarakChamo/latch.git
+claude plugin marketplace add BarakChamo/latch
 claude plugin install latch@latch-tools
 ```
 
@@ -18,8 +16,8 @@ Use one installation method per project.
 | --- | --- |
 | `UserPromptSubmit` | Capture a Git baseline keyed by session ID. Deliver a saved failure report once. |
 | `PreToolUse` | Capture the Git baseline when any edit check uses `workspace_changed` or a path filter. |
-| `PostToolUse` | When `after_edit` is configured, run its checks after the matched native edit tools and attach the output as model context. |
-| `Stop` | By default, compare the worktree against the starting commit. Run the commands for changed worktrees or when a comparison is unavailable. |
+| `PostToolUse` | When `after_edit` is configured, run its checks after `Edit`, `Write`, `MultiEdit`, or `NotebookEdit`, or a `Bash` command that changed the workspace. Attach the output as model context. |
+| `Stop` | By default, compare the worktree with the baseline from the start of the turn. Run the commands if it changed or when a comparison is unavailable. |
 | `StopFailure` / `SessionEnd` | Discard any pending baseline. |
 
 Latch compares Git-visible files across the worktree, including untracked,
@@ -28,7 +26,7 @@ hook event's working directory. Baselines live in
 `$CLAUDE_CONFIG_DIR/latch/baselines-v1`, with `~/.claude` as the default
 config directory.
 
-Latch also runs validation if the Git index can hide edits, such as when
+Latch also runs the checks if the Git index can hide edits, such as when
 paths are marked assume-unchanged or skip-worktree.
 
 Successful checks are quiet by default. In the default mode, Latch reports
@@ -37,8 +35,8 @@ directory receives the saved failure once. The stop and post-tool hooks
 allow up to 120 seconds for validation.
 
 With the [opt-in follow-up](../../docs/usage.md#act-on-a-turn-end-failure),
-Claude receives a failed check as native Stop hook context. Claude can act
-before the turn settles without a separate user prompt.
+Claude receives a failed check as native Stop hook context. It can act before
+the turn settles, without another prompt from you.
 
 One line above the prompt shows running checks, results, and failures that wait
 for you. `hooks/band.tsx` draws it from `latch/activity-v1` in the config

@@ -11,15 +11,26 @@ export PATH="$LATCH_PLUGIN_DIR/bin:$PATH"
 latch --version
 ```
 
-For the marketplace commands and project setup, see the
+On macOS and Linux, install the bundled plugin for your agent from the same
+directory. For example:
+
+```sh
+./install claude
+```
+
+Run `./install` with no name to list the supported agents. To install from
+GitHub instead and set up your project, see the
 [Latch guide on GitHub](https://github.com/BarakChamo/latch#install-a-plugin).
 
 ## Configuration
 
-Define `hook:afteredit` or `hook:turnend` in `package.json`, or
+Run `latch config init` in your project to create a `latch.json` with checks for
+the linters and tests it already uses. Add `--time` to `latch run turn_end` to
+see how long they take.
+
+You can also define `hook:afteredit` or `hook:turnend` in `package.json`, or
 `hook-afteredit` or `hook-turnend` under `[project.scripts]` in
-`pyproject.toml`. You can also define commands and defaults in
-`latch.json`.
+`pyproject.toml`.
 
 Use `latch explain after_edit` or `latch explain turn_end` in your project
 to inspect the resolved checks.

@@ -16,9 +16,10 @@ workspace trust. [Pi package docs](https://github.com/earendil-works/pi/blob/mai
 For offline setup, extract the [standalone archive](https://github.com/BarakChamo/latch/releases/latest)
 and pass its `plugins/pi` directory to `pi install`.
 
-Latch adds diagnostics to results from Pi's `edit` and `write` tools.
+Latch adds diagnostics to results from Pi's `edit` and `write` tools, and from
+`bash` commands that changed the workspace.
 Turn-end reports enter session history. With `continue_once` enabled, Pi can
 respond once without another user message or an automatic recheck. The
-plugin also registers `mcp__latch__setup_checks`,
+plugin also registers `mcp__latch__latch_status`, `mcp__latch__setup_checks`,
 `mcp__latch__run_turn_end`, and
 `mcp__latch__search_output`. [Quickstart](https://barakchamo.github.io/latch/docs/quickstart/)

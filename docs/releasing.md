@@ -70,9 +70,9 @@ npm run test:release -- aarch64-apple-darwin
 
 Each native archive includes the CLI, marketplace catalogs, and harness
 plugins. The archive and npm wrapper both include `latch.schema.json`. A
-SHA-256 checksum accompanies the archive. On macOS and Linux, the archive also contains an installer and a copy of Latch inside
-each plugin. The release smoke test verifies hooks and MCP startup with
-the standalone CLI absent from `PATH`.
+SHA-256 checksum accompanies the archive. On macOS and Linux, the archive also
+contains an installer and a copy of Latch inside each plugin. The release smoke
+test verifies hooks and MCP startup with the standalone CLI absent from `PATH`.
 
 ## Check the plugin marketplace
 
@@ -117,10 +117,10 @@ fixture uses a diagnostic marker that appears only in the check output.
 For Copilot, it checks the continuation prompt and verifies an assistant
 response followed.
 
-The test also retrieves a line that the compact preview omitted.
-It also checks that an explicit plugin tool call returns its output.
-Codex uses a temporary copy of its file-based credentials
-when available. The test removes its temporary files on exit.
+The test also retrieves a line that the compact preview omitted and checks
+that an explicit plugin tool call returns its output. Codex uses a temporary
+copy of its file-based credentials when available. The test removes its
+temporary files on exit.
 
 ### OpenCode and Pi
 
@@ -158,13 +158,16 @@ the plugin launchers use the scoped platform tarballs, which are not on npm.
 
 ## Distribute the plugins
 
-On macOS and Linux, extract the native archive and follow the
-[plugin installation instructions](../README.md#install-a-plugin). Keep the folder
-in place.
+On macOS and Linux, extract the native archive, keep the folder in place, and
+run `./install <harness>` from it. The archive's plugins include the binary, so
+they do not download it. Most people should use the
+[plugin installation instructions](../README.md#install-a-plugin) instead, which
+install from GitHub.
 
-The source, npm, and Windows options require the CLI on the harness's
-`PATH`. See the [OpenCode](../plugins/opencode/README.md) and
-[Pi](../plugins/pi/README.md) guides for their plugin setup.
+On Windows, the [OpenCode](../plugins/opencode/README.md) and
+[Pi](../plugins/pi/README.md) plugins use the `latch` on the harness's `PATH`.
+The Windows Gemini CLI extension includes its own binary. The other marketplace
+plugins have no Windows launcher.
 
 | Harness | Marketplace file | Installation |
 | --- | --- | --- |

@@ -17,10 +17,10 @@ Use a Copilot CLI version that supports `userPromptTransformed`. Use one install
 | Copilot event | Latch behavior |
 | --- | --- |
 | `userPromptSubmitted` | Snapshot the Git worktree. |
-| `agentStop` | Run matching turn-end checks. Return diagnostics as a Copilot warning without requesting continuation. |
+| `agentStop` | Run matching turn-end checks. By default, return diagnostics as a Copilot warning without requesting continuation. |
 | `userPromptTransformed` | Append any saved failure to the next model-facing prompt in the same session and directory, once. |
 | `preToolUse` | Capture the Git baseline when any edit check uses `workspace_changed` or a path filter. |
-| `postToolUse` | Run opt-in `after_edit` checks after a successful native edit and append diagnostics to the tool result. |
+| `postToolUse` | Run opt-in `after_edit` checks after a successful native edit, or a `bash` command that changed the workspace. Append diagnostics to the tool result. |
 | `sessionEnd` | Discard the baseline. A pending failure can still be delivered when the session is resumed. |
 
 Copilot uses exit code 2 and stderr for a nonblocking stop-hook warning,
@@ -32,7 +32,7 @@ those calls by tool name and arguments and runs the check if pairing is
 ambiguous.
 
 To create a `latch.json`, ask your agent to "set up Latch". It calls the
-bundled `setup_checks` tool.
+bundled `setup_checks` tool, times the checks, and keeps the fast ones.
 
 The bundled `run_turn_end` tool takes the absolute `project_directory` from
 the agent and runs all configured turn-end checks there. Copilot starts the
