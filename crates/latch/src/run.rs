@@ -14,6 +14,9 @@ use std::process::{Child, Command, ExitStatus, Output, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+/// A turn-end wait that is long enough to mention to someone choosing checks.
+const SLOW_SECONDS: u64 = 30;
+const DOCS: &str = "https://barakchamo.github.io/latch/docs/configuration/";
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
 
 // The running checks' process groups, read by the signal thread.
@@ -30,6 +33,7 @@ fn active_groups() -> std::sync::MutexGuard<'static, Vec<i32>> {
 pub(crate) struct Report {
     failed: bool,
     command_count: usize,
+    elapsed: Duration,
     entries: Vec<Entry>,
     // Quiet passes. The report leaves them out, but later failures are compared with them.
     passes: Vec<Entry>,
@@ -73,6 +77,7 @@ struct Entry {
     // The nested config directory the command ran in, shown in its report line.
     directory: Option<PathBuf>,
     outcome: Result<Output, io::Error>,
+    elapsed: Duration,
     // The limit the command exceeded before Latch killed it, as shown in its report line.
     timed_out: Option<String>,
     failure_output: FailureOutput,
@@ -151,6 +156,33 @@ impl Report {
             .into_iter()
             .map(|entry| entry.result(project))
             .collect()
+    }
+
+    /// Lists how long each command took, in order, for someone choosing checks.
+    pub(crate) fn times(&self) -> String {
+        let mut entries: Vec<_> = self.entries.iter().chain(&self.passes).collect();
+        entries.sort_by_key(|entry| entry.number);
+        let mut times = String::new();
+        for entry in &entries {
+            let result = if entry.failed() { "failed" } else { "passed" };
+            writeln!(
+                times,
+                "{:>7.1} s  {result}  {}{}",
+                entry.elapsed.as_secs_f64(),
+                entry.command.join(" "),
+                entry.place()
+            )
+            .expect("writing to a String cannot fail");
+        }
+        let limit = Timeout::default().seconds();
+        if self.elapsed.as_secs() >= limit {
+            writeln!(times, "Too slow for a hook, which stops its commands after {limit} s in total unless you set a longer timeout. Move the slowest to CI, or limit it to what changed: {DOCS}#choose-fast-checks")
+                .expect("writing to a String cannot fail");
+        } else if self.elapsed.as_secs() >= SLOW_SECONDS {
+            writeln!(times, "The agent waits for these at the end of each turn that changes files. To shorten that, move the slowest to CI, or limit it to what changed: {DOCS}#choose-fast-checks")
+                .expect("writing to a String cannot fail");
+        }
+        times
     }
 
     /// Whether a check failed only as it already did.
@@ -599,6 +631,7 @@ fn run_within(
     let mut report = Report {
         failed: false,
         command_count: 0,
+        elapsed: Duration::ZERO,
         entries: Vec::new(),
         passes: Vec::new(),
     };
@@ -607,6 +640,7 @@ fn run_within(
         run_entry(directory, entry, reader, &limits, &mut report, &mut number);
     }
     report.command_count = number;
+    report.elapsed = limits.started.elapsed();
     report
 }
 
@@ -725,6 +759,7 @@ fn run_command(
         .as_ref()
         .map(|nested| directory.join(nested));
     let directory = nested.as_deref().unwrap_or(directory);
+    let started = Instant::now();
     let result = limits.next(entry.timeout).and_then(|limit| {
         let (limit, text) = limit.unzip();
         let (output, timed_out) =
@@ -747,6 +782,7 @@ fn run_command(
         shown: None,
         directory: entry.directory.clone(),
         outcome,
+        elapsed: started.elapsed(),
         timed_out,
         failure_output: entry.failure_output,
         tail_lines: entry.tail_lines,
@@ -921,6 +957,7 @@ mod tests {
             shown: None,
             directory: None,
             outcome: Ok(output),
+            elapsed: Duration::ZERO,
             timed_out: Some("1 s".into()),
             failure_output: FailureOutput::default(),
             tail_lines: TailLines::default(),

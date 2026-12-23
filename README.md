@@ -38,8 +38,9 @@ agents that same feedback loop.
 ## Get started
 
 1. [Install the plugin](#install-a-plugin) for your agent.
-2. In your project, run this. It writes a `latch.json` that uses the linters and
-   tests you already have, and prints what it chose.
+2. In your project, ask your agent to "set up Latch". It finds your checks, times
+   them, and keeps the fast ones. Or run this, which writes a `latch.json` that
+   uses the linters and tests you already have.
 
    ```sh
    npx latch-hooks config init
@@ -201,8 +202,9 @@ console script in a packaged uv project. For any other command, add it to
 ### Configure checks
 
 `npx latch-hooks config init` suggests checks for ESLint, Biome, Ruff, pytest,
-Cargo, Go, and your `lint`, `typecheck`, and `test` scripts. With Latch v0.5.0 or
-later, you can ask your agent to "set up Latch" instead.
+Cargo, Go, and your `lint`, `typecheck`, and `test` scripts or Make targets. You
+can also ask your agent to "set up Latch", which times each check and keeps the
+fast ones.
 [What it looks for](https://barakchamo.github.io/latch/docs/configuration/#create-a-config)
 
 To write the file yourself, start here. If your project already has an npm `lint` script, put this in `latch.json` in

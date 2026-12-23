@@ -2531,6 +2531,22 @@ fn a_project_without_checks_is_told_once() {
 }
 
 #[test]
+fn a_config_that_never_got_a_check_still_counts_as_no_checks() {
+    let project = Project::new();
+    fs::remove_file(project.root.path().join("latch.json")).unwrap();
+    project.init();
+    let created = Command::new(env!("CARGO_BIN_EXE_latch"))
+        .args(["config", "init"])
+        .current_dir(project.root.path())
+        .output()
+        .unwrap();
+    assert!(created.status.success(), "{created:?}");
+    project.claude_code_hook("UserPromptSubmit", false);
+    let notice = project.claude_code_hook("Stop", false)["systemMessage"].to_string();
+    assert!(notice.contains("no checks"), "{notice}");
+}
+
+#[test]
 fn a_project_with_only_edit_checks_or_disabled_hooks_gets_no_notice() {
     for config in [
         r#"{"hooks":{"after_edit":{"commands":[["true"]]}}}"#,

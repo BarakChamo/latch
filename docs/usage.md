@@ -168,9 +168,10 @@ Run this from the project directory with [Latch v0.1.2 or later](#install-the-cl
 latch config init
 ```
 
-Without the CLI, use `npx latch-hooks config init`. Since v0.4.0, the command
-writes checks for the linters and tests the project already uses and prints
-them. If `latch.json` already exists, the command leaves it in place.
+Without the CLI, use `npx latch-hooks config init`. The command writes checks
+for the linters and tests the project already uses, prints them, and offers to
+run them once to show how long each takes. An agent asked to "set up Latch" also
+times them, keeps the fast ones, and looks for any the command missed. If `latch.json` already exists, the command leaves it in place.
 [What it looks for](https://barakchamo.github.io/latch/docs/configuration/#create-a-config).
 For offline validation, copy [`latch.schema.json`](../latch.schema.json) next to the
 config and set `"$schema": "./latch.schema.json"`.

@@ -35,7 +35,7 @@ select a working model before running your [first check](/docs/quickstart#run-yo
    `configured`, the command list, and any file filters. If `config` is
    `null` and `configured` is `true`, Latch found a package script.
 2. Run the same event with `latch run`. Successful commands are silent by
-   default. Append `&& echo passed` in a POSIX shell to confirm success.
+   default. Add `--time` to list each one with its result.
 3. Confirm your harness loaded the plugin. If you installed the CLI separately,
    check that `latch --version` works from the terminal you use to start it.
    In Codex, approve project trust first, then check that you trusted the

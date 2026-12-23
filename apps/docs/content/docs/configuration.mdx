@@ -30,8 +30,9 @@ install. With Latch v0.5.0 or later, you can also ask your agent to
 npx latch-hooks config init
 ```
 
-Since v0.4.0, the command writes checks for the tools your project already
-uses, and prints them. It does not run or install anything.
+The command writes checks for the tools your project already uses, and prints
+them. It does not install anything. With Latch v0.6.0 or later, it then offers
+to run the turn-end checks once, so you can see how long each one takes.
 
 | Found in the project | After an edit, on the changed files | At turn end |
 | --- | --- | --- |
@@ -39,11 +40,42 @@ uses, and prints them. It does not run or install anything.
 | `pyproject.toml`, `ruff.toml`, or `pytest.ini` | Ruff, when configured | pytest, when configured |
 | `Cargo.toml` | None | `cargo fmt --check` and `cargo test` |
 | `go.mod` | None | `go vet` and `go test` |
+| `Makefile`, when nothing above is found | None | The `lint`, `typecheck`, and `test` targets |
 
 It leaves out scripts that watch or fix files, and any event that already has a
-[package script for Latch](/docs/project-scripts). Remove what you do not
-want, and move slow tests to CI if they take more than 100 seconds. If
-`latch.json` already exists, the command leaves it in place.
+[package script for Latch](/docs/project-scripts). If `latch.json` already
+exists, the command leaves it in place.
+
+### Let your agent set it up
+
+An agent can go further than the command. When you ask it to "set up Latch",
+Latch v0.6.0 or later tells it to:
+
+- look for checks the command missed, such as in CI workflows and other languages
+- run each check once and time it
+- keep the fast ones, and narrow or leave out the slow ones
+- ask you about failures that were already there, and not fix them
+
+It ends by telling you what runs, how long each check took, and what it left out.
+
+### Choose fast checks
+
+You wait for these checks, so keep the ones that finish quickly. To time them, run:
+
+```sh
+latch run turn_end --time
+```
+
+Without the CLI, use `npx latch-hooks run turn_end --time`.
+
+| How long it takes | Where to run it |
+| --- | --- |
+| A few seconds | `after_edit`, with [only the changed files](#check-only-the-changed-files) if the tool accepts them |
+| Under about 30 seconds for all of them | `turn_end` |
+| Longer | CI. You can also limit it to what changed, such as affected tests or one package. |
+
+Latch stops a hook's commands after 100 seconds in total, unless you set a longer
+[`timeout`](#hook-fields).
 
 ## Editor completion and validation
 

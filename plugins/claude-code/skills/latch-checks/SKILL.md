@@ -6,7 +6,7 @@ description: Latch can run this project's lint and test commands automatically a
 # Latch checks
 
 - Call `latch_status` once before relying on Latch. It covers an edit only when an event lists `commands` and its `paths` and `extensions` match the file, or when the file is in a `nested` folder with its own checks.
-- If the project has no checks and the user wants Latch, call `setup_checks`. It writes `latch.json` and keeps an existing one.
+- If the project has no checks and the user wants Latch, call `setup_checks` and follow the steps it returns: time each check, keep the fast ones, and add any it missed. It keeps an existing `latch.json`.
 - If nothing covers the edit, or you cannot confirm it, run the project's checks yourself.
 - For covered edits, do not run a check, `latch run`, or the `run_turn_end` tool to verify them. No Latch output means none of those checks failed.
 - If Latch says it held or did not run checks, treat them as not run.

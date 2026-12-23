@@ -699,12 +699,16 @@ pub(crate) fn is_configured(directory: &Path) -> bool {
         })
 }
 
-/// Whether a Git project has neither a `latch.json` nor scripts for Latch. A folder outside Git
-/// is often not a project, and an existing file without checks can be deliberate.
+/// Whether a Git project has no checks and did not ask for none. A folder outside Git is often
+/// not a project, and an empty `hooks` object turns Latch off on purpose.
 pub(crate) fn needs_setup(directory: &Path) -> bool {
-    checkout(directory).is_some()
-        && !directory.join(CONFIG_FILENAME).exists()
-        && !is_configured(directory)
+    let is_deliberate = || {
+        let config = fs::read(directory.join(CONFIG_FILENAME)).ok();
+        config
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .is_some_and(|config| config.get("hooks").is_some())
+    };
+    checkout(directory).is_some() && !is_configured(directory) && !is_deliberate()
 }
 
 /// Hashes what defines commands so a turn can detect config written during it.

@@ -998,7 +998,69 @@ fn config_init_suggests_the_checks_a_javascript_project_already_has() {
         printed.contains("turn_end: pnpm run typecheck"),
         "{printed}"
     );
-    assert!(printed.contains("latch run turn_end"), "{printed}");
+    assert!(printed.contains("latch run turn_end --time"), "{printed}");
+    assert!(
+        printed.contains("docs/quickstart/#install-a-plugin"),
+        "{printed}"
+    );
+}
+
+#[test]
+fn config_init_names_a_command_that_works_without_an_installed_cli() {
+    let project = tempfile::tempdir().unwrap();
+    fs::write(project.path().join("go.mod"), "module example\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_latch"))
+        .current_dir(project.path())
+        .args(["config", "init"])
+        // Set by npx.
+        .env("npm_command", "exec")
+        .output()
+        .unwrap();
+    let printed = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        printed.contains("npx latch-hooks run turn_end --time"),
+        "{printed}"
+    );
+}
+
+#[test]
+fn config_init_uses_make_targets_when_no_other_tool_is_found() {
+    let makefile = ".PHONY: test\nlint: deps\n\tshellcheck x.sh\ntest:\n\t./t.sh\ntest-all:\n\tx\ntypecheck := no\n";
+    let (_, hooks) = init_project(&[("Makefile", makefile)]);
+    assert_eq!(
+        hooks,
+        serde_json::json!({"turn_end": [{"commands": [["make", "lint"], ["make", "test"]]}]})
+    );
+    // The target usually calls the tool that Latch already found.
+    let (_, hooks) = init_project(&[("Makefile", makefile), ("go.mod", "module example\n")]);
+    assert!(!hooks.to_string().contains("make"), "{hooks}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_timed_run_shows_how_long_each_check_takes_and_warns_about_slow_ones() {
+    let project = tempfile::tempdir().unwrap();
+    let run = |config: &str| {
+        fs::write(project.path().join("latch.json"), config).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_latch"))
+            .current_dir(project.path())
+            .args(["run", "turn_end", "--time"])
+            .output()
+            .unwrap();
+        (
+            output.status.success(),
+            String::from_utf8(output.stderr).unwrap(),
+        )
+    };
+    let (passed, printed) = run(r#"{"commands":[["sleep","1.1"],["true"]]}"#);
+    assert!(passed);
+    assert!(printed.contains("1.1 s  passed  sleep 1.1"), "{printed}");
+    assert!(printed.contains("0.0 s  passed  true"), "{printed}");
+    assert!(!printed.contains("slow"), "{printed}");
+
+    let (passed, printed) = run(r#"{"defaults":{"timeout":1},"commands":[["false"]]}"#);
+    assert!(!passed);
+    assert!(printed.contains("0.0 s  failed  false"), "{printed}");
 }
 
 #[test]
