@@ -2707,7 +2707,7 @@ fn project_with_file_checks(mode: &str) -> Project {
         "latch.json",
         &json!({"hooks": {"after_edit": {
             "failures": mode,
-            "commands": [["sh", "-c", "grep -rn bad \"$@\" && exit 1 || exit 0", "sh", "{changed_files}"]],
+            "commands": [["sh", "-c", "grep -rnH bad \"$@\" && exit 1 || exit 0", "sh", "{changed_files}"]],
         }}})
         .to_string(),
     );

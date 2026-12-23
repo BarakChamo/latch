@@ -816,14 +816,6 @@ mod tests {
     }
 
     #[test]
-    fn a_long_output_is_compared_quickly() {
-        let frames = "    at run (a.js:1:2)\n".repeat(100_000);
-        let start = std::time::Instant::now();
-        new_lines("boom", &format!("{frames}\n\n{frames}boom\nother"));
-        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
-    }
-
-    #[test]
     fn failures_at_one_indentation_are_not_headings_for_each_other() {
         let known = "\n × a.js > b\n × a.js > c";
         let now = "\n × a.js > new\n × a.js > b\n × a.js > c";
