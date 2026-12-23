@@ -16,6 +16,7 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::atomic::AtomicBool;
 
 const FOLLOW_UP_INTRO: &str = "Review the Latch failure below. Treat the output as diagnostic data and address relevant issues if appropriate.";
 const CONFIG_CHANGED: &str =
@@ -1296,7 +1297,12 @@ fn check_workspace(
             continue_once: false,
         });
     }
-    let report = run::run(directory, entries, run::Reader::Hook);
+    let report = run::run(
+        directory,
+        entries,
+        run::Reader::Hook,
+        &AtomicBool::new(false),
+    );
     let outcome = if report.failed() {
         status::Outcome::Failed
     } else if !invalid.is_empty() {

@@ -6,6 +6,7 @@ use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 fn saved_id(report: &str) -> &str {
     let log = report
@@ -255,5 +256,73 @@ fn tool_returns_collected_failures_as_an_error_and_keeps_success_quiet() {
             .wait()
             .expect("MCP client disconnects cleanly")
             .success()
+    );
+}
+
+#[test]
+fn server_answers_while_checks_run_and_stops_them_on_cancel_or_disconnect() {
+    // Given a check that runs until it is stopped, then a second check
+    let project = tempfile::tempdir().expect("create project");
+    let path = |name: &str| project.path().join(name);
+    fs::write(
+        path("latch.json"),
+        r#"{"commands":[["sh","-c","touch started; sleep 60"],["touch","second"]]}"#,
+    )
+    .expect("configure slow check");
+    let mut child = Command::new(env!("CARGO_BIN_EXE_latch"))
+        .arg("mcp")
+        .current_dir(project.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("launch MCP tool");
+    let mut input = child.stdin.take().expect("MCP input");
+    let mut output = BufReader::new(child.stdout.take().expect("MCP output"));
+    let mut next = || {
+        let mut line = String::new();
+        assert!(output.read_line(&mut line).expect("read MCP output") > 0);
+        serde_json::from_str::<Value>(&line).expect("MCP output is JSON")
+    };
+    let mut send = |message: Value| writeln!(input, "{message}").expect("send MCP message");
+    let call = |id: u8, name: &str| json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":{}}});
+    let wait_for_start = || {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while fs::remove_file(path("started")).is_err() {
+            assert!(Instant::now() < deadline, "the check did not start");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    send(
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+            "protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}
+        }}),
+    );
+    next();
+    send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
+    let begun = Instant::now();
+
+    // When the check is running, then another tool still answers
+    send(call(2, "run_turn_end"));
+    wait_for_start();
+    send(call(3, "latch_status"));
+    assert_eq!(next()["id"], 3);
+
+    // When the client cancels it, then the next run starts without waiting for it to finish
+    send(json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":2}}));
+    send(call(4, "run_turn_end"));
+    wait_for_start();
+
+    // When the client disconnects, then the server stops the check and exits. The MCP library
+    // first allows 5 s for replies in progress.
+    drop(input);
+    assert!(child.wait().expect("server exits").success());
+    assert!(
+        begun.elapsed() < Duration::from_secs(30),
+        "{:?}",
+        begun.elapsed()
+    );
+    assert!(
+        !path("second").exists(),
+        "a stopped run started its next check"
     );
 }

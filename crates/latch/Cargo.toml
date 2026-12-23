@@ -16,7 +16,7 @@ sha2 = "0.10"
 shlex = "2"
 tempfile = "3"
 rmcp = { version = "3.11", default-features = false, features = ["server", "transport-io"] }
-tokio = { version = "1", features = ["rt", "time"] }
+tokio = { version = "1", features = ["rt", "sync", "time"] }
 globset = "0.4"
 toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }
 

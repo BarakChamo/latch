@@ -15,6 +15,7 @@ use std::env;
 use std::io::{self, Write};
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::atomic::AtomicBool;
 
 use config::{HookEntries, HookEntry, HookName};
 use serde_json::{Map, Value, json};
@@ -146,7 +147,12 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let report = run::run(directory, entries.into_vec(), run::Reader::Terminal);
+    let report = run::run(
+        directory,
+        entries.into_vec(),
+        run::Reader::Terminal,
+        &AtomicBool::new(false),
+    );
     if let Err(error) = report.replay(io::stdout(), io::stderr()) {
         eprintln!("latch: could not report command output: {error}");
         return ExitCode::FAILURE;
