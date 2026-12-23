@@ -755,14 +755,16 @@ fn collect_keeps_later_failures_in_the_hook_report_after_a_long_first_failure() 
         "latch.json",
         r#"{
         "hooks":{"turn_end":{"when":"always","commands":[
-            ["sh","-c","printf '%5000s' x; exit 7"],
+            ["sh","-c","yes noise | head -900; echo 'error: early-failure'; yes noise | head -900; exit 7"],
             ["sh","-c","echo later-failure; exit 8"]
         ]}}
     }"#,
     );
     let response = project.hook("Stop", "1", false);
     let report = response["systemMessage"].as_str().expect("failure report");
-    assert!(report.contains("[output truncated]"));
+    // Without a setting, a long report keeps its diagnostics instead of only its first bytes.
+    assert!(report.contains("error: early-failure"), "{report}");
+    assert!(report.len() < 1_000, "{report}");
     assert!(report.contains("later-failure"));
     assert!(report.find("exit status: 7").unwrap() < report.find("exit status: 8").unwrap());
     assert_eq!(response.as_object().expect("hook response").len(), 1);

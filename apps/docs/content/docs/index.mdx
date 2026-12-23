@@ -33,8 +33,7 @@ your project’s `latch.json`. The same file works with other supported agents.
 
 Latch compares Git-visible files before and after the turn, so a Q&A turn
 skips lint even in an already-dirty worktree. Passing checks stay quiet.
-Set `failure_output` to `"compact"` to send focused diagnostics with a path
-to the full log. Hooks run automatically without a skill or prompt instructions.
+Failure reports send focused diagnostics with a path to the full log. Hooks run automatically without a skill or prompt instructions.
 Claude sees turn-end failures on your next prompt by default, or can respond
 automatically with `continue_once`. [Output modes](/docs/configuration#failure-output-modes) · [Turn-end feedback](/docs/hooks#act-on-a-turn-end-failure) · [Claude Code cloud setup](/docs/cloud#claude-code)
 

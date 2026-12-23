@@ -266,8 +266,8 @@ pub(crate) enum OnFailure {
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum FailureOutput {
-    #[default]
     Excerpt,
+    #[default]
     Compact,
     Tail,
     Rtk,

@@ -251,8 +251,8 @@ Saved log: …/r-kgMl3D6EnjseUc7Nal1Wgf8Z.log
 ```
 
 Open the saved log to read the full output without rerunning the tests. Use
-`tail` to show the last lines of each stream, or leave `failure_output` unset
-for the default excerpt.
+`tail` to show the last lines of each stream, or `excerpt` to show the start.
+From v0.3.0, `compact` is the default.
 
 [Runnable filter example](examples/filters/) · [Failure output modes](https://barakchamo.github.io/latch/docs/configuration/#failure-output-modes)
 
